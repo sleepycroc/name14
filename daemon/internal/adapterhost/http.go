@@ -102,6 +102,7 @@ func (a *adapter) route(ctx context.Context, req request) (json.RawMessage, erro
 	case "threads.send":
 		var p phoneSend
 		if parse(&p) && p.valid() {
+			p.Key = canonicalID(p.Key)
 			return a.send(ctx, p)
 		}
 	}

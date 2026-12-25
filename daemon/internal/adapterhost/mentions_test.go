@@ -164,7 +164,8 @@ func TestVanishedFilesKeepTheirPositions(t *testing.T) {
 	}
 }
 
-// A refresh can see a message, and even its files moved, before the send returns.
+// A refresh can see a message, and even its files moved, before the send returns. The tool may spell the key in
+// its own case.
 func TestRefreshesAroundTheReceiptAgree(t *testing.T) {
 	f := setup(t)
 	store := f.cfg.Store
@@ -178,7 +179,7 @@ func TestRefreshesAroundTheReceiptAgree(t *testing.T) {
 	check(t, store.RecordOutbox("dori-dock", "t", sendKey, append(slices.Clone(sent), blobs.OutboxFile{Key: sendKey, Position: 2, SHA256: sent[0].SHA256, Name: "b.txt"})))
 	check(t, store.RecordOutbox("dori-dock", "t", sendKey, sent))
 	reported := filePart{"file", blobs.Blob{SHA256: sent[1].SHA256, Size: 6, Name: "1-a.txt", MIME: "text/plain"}}
-	data, err := json.Marshal(map[string]any{"messages": []any{map[string]any{"id": sendKey, "role": "owner", "segments": []any{
+	data, err := json.Marshal(map[string]any{"messages": []any{map[string]any{"id": strings.ToUpper(sendKey), "role": "owner", "segments": []any{
 		map[string]string{"type": "text", "text": "a.txt\n0-a.txt"}, reported,
 	}}}})
 	check(t, err)

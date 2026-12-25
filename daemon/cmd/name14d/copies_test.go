@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,23 @@ import (
 
 	"github.com/sleepycroc/name14/daemon/internal/blobs"
 )
+
+// upload stores a file as the phone does and returns its digest.
+func (p pairedHistory) upload(t *testing.T, name, data string) string {
+	t.Helper()
+	r := httptest.NewRequestWithContext(p.ctx, "PUT", "/v1/blobs", strings.NewReader(data))
+	r.Header.Set("Authorization", p.token)
+	r.Header.Set("Content-Type", mime.TypeByExtension(filepath.Ext(name)))
+	r.Header.Set("X-Name14-Filename", name)
+	w := httptest.NewRecorder()
+	p.s.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	var blob blobs.Blob
+	check(t, json.Unmarshal(w.Body.Bytes(), &blob))
+	return blob.SHA256
+}
 
 // segmentsOf returns the texts of the only message of a role, and its files as [name sha256].
 func segmentsOf(t *testing.T, p pairedHistory, thread, role string) []string {
@@ -77,18 +95,7 @@ func TestRealDoriDockSentFilesWithOneNameSurviveMoves(t *testing.T) {
 					home := t.TempDir()
 					dock := dockSettings(t, home)
 					p := mountHistory(t, ctx, home)
-					upload := func(data string) string {
-						r := httptest.NewRequestWithContext(ctx, "PUT", "/v1/blobs", strings.NewReader(data))
-						r.Header.Set("Authorization", p.token)
-						r.Header.Set("Content-Type", "image/png")
-						r.Header.Set("X-Name14-Filename", "report.png")
-						w := httptest.NewRecorder()
-						p.s.ServeHTTP(w, r)
-						var blob blobs.Blob
-						check(t, json.Unmarshal(w.Body.Bytes(), &blob))
-						return blob.SHA256
-					}
-					a, b := upload("pixels"), upload(second)
+					a, b := p.upload(t, "report.png", "pixels"), p.upload(t, "report.png", second)
 					w := p.request("POST", chatRoute, fmt.Sprintf(`{"method":"threads.send","params":{"space":"t","text":"report.png: ","source":"text","attachments":[%q,%q]%s,"idempotencyKey":%q}}`, a, b, names, sharingID))
 					if w.Code != http.StatusOK {
 						t.Fatalf("send: %d %s", w.Code, w.Body)

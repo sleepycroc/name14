@@ -2,9 +2,22 @@ package blobs
 
 import "fmt"
 
+// lowercaseOutbox rewrites rows from before keys and message ids were stored in lowercase. Of several spellings
+// of one key, only the last in byte order stays, which is the lowercase one if there is one.
+const lowercaseOutbox = `
+DELETE FROM outbox_files WHERE EXISTS (
+	SELECT 1 FROM outbox_files other
+	WHERE other.app = outbox_files.app AND other.space = outbox_files.space
+		AND lower(other.send_key) = lower(outbox_files.send_key) AND other.send_key > outbox_files.send_key
+);
+UPDATE outbox_files SET send_key = lower(send_key) WHERE send_key <> lower(send_key);
+UPDATE outbox_files SET message_id = lower(message_id)
+WHERE message_id <> lower(message_id)
+	AND message_id LIKE '________-____-____-____-____________' AND message_id NOT GLOB '*[^0-9a-fA-F-]*';`
+
 // OutboxFile is a copy of a blob that the daemon put into the outbox for a phone's send.
 type OutboxFile struct {
-	Key      string // the send's idempotency key, which names the directory of the copy
+	Key      string // the send's idempotency key in lowercase, which names the directory of the copy
 	Position int
 	SHA256   string
 	Name     string
@@ -52,6 +65,7 @@ func (s *Store) BindOutbox(app, space, key, thread, messageID string) error {
 
 // OutboxFiles returns the copies a message was sent with, ordered by position, or none if no phone sent it.
 // A message can be seen before its send returns; it is then known by the send's key, if the tool uses that.
+// UUIDs are compared in lowercase.
 func (s *Store) OutboxFiles(app, space, thread, messageID string) ([]OutboxFile, error) {
 	rows, err := s.db.Query(`
 		SELECT send_key, position, sha256, name FROM outbox_files
