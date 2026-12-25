@@ -69,6 +69,10 @@ tell it. It tries again when it starts, returns to the foreground or gets a netw
 it is open, waiting 30 seconds at first and at most 5 minutes between tries. It deletes the entry once the Mac
 confirms.
 
+Until the Mac confirms, it may still send pushes. The erased phone can no longer decrypt them and does not show them. On iOS a
+silent notice remains when the app is not open. If the app's notification extension fails to run or takes longer than
+about 30 seconds, iOS shows the push as it was sent, which says only `Dori 작업 완료`.
+
 Queueing can fail, for example when secure storage cannot be written. The erase still succeeds, the app warns that
 it cannot tell the Mac, and nothing is retried. Revoke that phone on the Mac yourself. Do the same whenever a phone
 is lost or wiped:
@@ -77,10 +81,6 @@ is lost or wiped:
 name14 devices
 name14 devices revoke <id-or-prefix>
 ```
-
-Until then that Mac may still send pushes. The phone can no longer decrypt them and does not show them. On iOS a
-silent notice remains when the app is not open. If the app's notification extension fails to run or takes longer than
-about 30 seconds, iOS shows the push as it was sent, which says only `Dori 작업 완료`.
 
 ## Push notifications
 
