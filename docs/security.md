@@ -26,6 +26,8 @@ The daemon does not rate-limit requests; pairing codes and keys are too long to 
 - Push notifications are outgoing requests to Apple and Google. Their clear text is always `Dori 작업 완료`.
   The thread title and the thread they open are encrypted (AES-256-GCM) with a key only that phone and the Mac have.
   Those services see when a push is sent, its size and a random value per pairing.
+  For an Android phone that paired without such a key, Google also sees the app, space and thread IDs and an event
+  number, because older versions of the app show nothing without them. The thread title is never sent in clear.
 
 ## Pinned TLS
 
@@ -64,8 +66,8 @@ A revoked device cannot come back; it has to pair again as a new one.
 
 A phone that erases its registration while the Mac is unreachable stays paired on the Mac until it can tell it.
 The app keeps the old device ID, addresses, certificate fingerprint and signing key in the phone's secure storage
-for this only. It tries again when it starts, returns to the foreground or gets a network connection, and deletes
-the entry once the Mac confirms.
+for this only. It tries again when it starts, returns to the foreground or gets a network connection, and at least
+every 5 minutes while it is open. It deletes the entry once the Mac confirms.
 
 Until then that Mac may still send pushes. The phone can no longer decrypt them and does not show them. On iOS a
 silent notice remains when the app is not open. If the app's notification extension fails to run or takes longer than

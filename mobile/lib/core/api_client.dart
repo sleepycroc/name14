@@ -97,6 +97,7 @@ class BridgeApiClient extends ChangeNotifier {
     Stream<List<ConnectivityResult>>? connectivityStream,
     List<Duration>? eventsBackoffSchedule,
     DateTime Function()? clock,
+    Timer Function(Duration delay, void Function() callback)? startTimer,
     Random? random,
   }) : _secureStore = secureStore,
        _identityStore = IdentityStore(secureStore),
@@ -104,6 +105,7 @@ class BridgeApiClient extends ChangeNotifier {
        _pendingRevokes = PendingRevokeStore(secureStore),
        _cacheCleaner = cacheCleaner ?? const PlatformCacheDirectoryCleaner(),
        _clock = clock ?? DateTime.now,
+       _startTimer = startTimer ?? Timer.new,
        _random = random ?? Random.secure() {
     _pinnedHttpClientFactory = pinnedHttpClientFactory;
     _webSocketChannelFactory = webSocketChannelFactory;
@@ -122,6 +124,7 @@ class BridgeApiClient extends ChangeNotifier {
   late final Stream<List<ConnectivityResult>>? _connectivityStream;
   late final List<Duration>? _eventsBackoffSchedule;
   final DateTime Function() _clock;
+  final Timer Function(Duration delay, void Function() callback) _startTimer;
   final Random _random;
 
   final StreamController<BridgeEvent> _eventsController =
@@ -151,6 +154,9 @@ class BridgeApiClient extends ChangeNotifier {
   bool _revoking = false;
   bool _revokeRequested = false;
   StreamSubscription<List<ConnectivityResult>>? _revokeOnConnectivity;
+  Timer? _revokeRetry;
+  int _revokeRetries = 0;
+  bool _inForeground = true;
   bool _cleanupPending = false;
   bool get cleanupPending => _cleanupPending;
 
@@ -464,7 +470,13 @@ class BridgeApiClient extends ChangeNotifier {
     return temp.rename(target.path);
   }
 
+  void onAppPaused() {
+    _inForeground = false;
+    _revokeRetry?.cancel();
+  }
+
   void onAppResumed() {
+    _inForeground = true;
     unawaited(_revokePending());
     if (cleanupPending || _phase == BridgeConnectionPhase.storageError) {
       unawaited(initialize());
@@ -499,22 +511,37 @@ class BridgeApiClient extends ChangeNotifier {
     unawaited(_revokePending());
   }
 
+  static const List<Duration> _revokeRetryDelays = [
+    Duration(seconds: 30),
+    Duration(minutes: 1),
+    Duration(minutes: 2),
+    Duration(minutes: 5),
+  ];
+
   /// Asks the Mac of every erased registration to forget it. What cannot be
-  /// reached stays queued for the next start, resume or connectivity change.
-  Future<void> _revokePending() async {
+  /// reached stays queued and is tried again on the next start, resume or
+  /// connectivity change, and on a timer while the app is in the foreground:
+  /// nothing else tells the phone that a Mac came back.
+  Future<void> _revokePending({bool isRetry = false}) async {
+    _revokeRetry?.cancel();
+    if (!isRetry) _revokeRetries = 0;
     _revokeRequested = true;
     if (_revoking) return;
     _revoking = true;
+    // Also when secure storage is locked or failing, which hides the queue.
+    var tryAgain = true;
     try {
       while (_revokeRequested && !_disposed) {
         _revokeRequested = false;
         final pending = await _pendingRevokes.load();
         if (_disposed) return;
         if (pending.isEmpty) {
+          tryAgain = false;
           await _revokeOnConnectivity?.cancel();
           _revokeOnConnectivity = null;
           continue;
         }
+        tryAgain = true;
         _revokeOnConnectivity ??=
             (_connectivityStream ?? Connectivity().onConnectivityChanged)
                 .listen((results) {
@@ -522,17 +549,26 @@ class BridgeApiClient extends ChangeNotifier {
                     unawaited(_revokePending());
                   }
                 });
-        await Future.wait(pending.map(_revokeErased));
+        final forgotten = await Future.wait(pending.map(_revokeErased));
+        // Reads the queue once more, which ends the triggers when it is empty.
+        if (forgotten.every((done) => done)) _revokeRequested = true;
       }
     } on Exception {
-      // Secure storage is locked or failing: the queue is read again on the
-      // next start, resume or connectivity change.
+      tryAgain = true;
     } finally {
       _revoking = false;
+      if (tryAgain && _inForeground && !_disposed) {
+        final step = min(_revokeRetries++, _revokeRetryDelays.length - 1);
+        _revokeRetry = _startTimer(
+          _revokeRetryDelays[step],
+          () => unawaited(_revokePending(isRetry: true)),
+        );
+      }
     }
   }
 
-  Future<void> _revokeErased(PendingRevoke entry) async {
+  /// Returns whether the Mac no longer knows the registration.
+  Future<bool> _revokeErased(PendingRevoke entry) async {
     final transport = PinnedTransport(
       fingerprintHex: entry.fingerprint,
       factory: _pinnedHttpClientFactory,
@@ -570,8 +606,9 @@ class BridgeApiClient extends ChangeNotifier {
         _ => false,
       };
       if (forgotten) await _pendingRevokes.remove(entry.deviceId);
+      return forgotten;
     } on BridgeNetworkException {
-      // Still unreachable: the entry stays queued.
+      return false;
     } finally {
       transport.close();
     }
@@ -1079,6 +1116,7 @@ class BridgeApiClient extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     unawaited(_revokeOnConnectivity?.cancel());
+    _revokeRetry?.cancel();
     unawaited(_teardownActiveTransport());
     unawaited(_eventsController.close());
     unawaited(_deviceUpdates.close());

@@ -78,6 +78,8 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       widget.apiClient.onAppResumed();
       unawaited(widget.pushController?.sync());
+    } else if (state == AppLifecycleState.paused) {
+      widget.apiClient.onAppPaused();
     }
   }
 

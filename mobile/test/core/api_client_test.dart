@@ -16,6 +16,7 @@ import 'package:name14/core/settings_store.dart';
 import 'package:name14/features/composer/pending_send.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/fake_timers.dart';
 import '../helpers/faulty_storage.dart';
 import '../helpers/test_tls_server.dart';
 
@@ -275,6 +276,7 @@ void main() {
     bool rejectMarkers = false,
     List<Duration>? backoff,
     Stream<List<ConnectivityResult>> connectivity = const Stream.empty(),
+    FakeTimers? timers,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     return BridgeApiClient(
@@ -284,6 +286,7 @@ void main() {
           : AppSettingsStore(prefs),
       cacheCleaner: DirectoryCacheCleaner(cacheTempDir),
       connectivityStream: connectivity,
+      startTimer: timers?.start,
       eventsBackoffSchedule:
           backoff ?? const <Duration>[Duration(milliseconds: 40)],
     );
@@ -294,12 +297,14 @@ void main() {
     bool rejectMarkers = false,
     _FakeBridgeDaemon? mac,
     Stream<List<ConnectivityResult>> connectivity = const Stream.empty(),
+    FakeTimers? timers,
   }) async {
     final target = mac ?? daemon;
     final client = await createClient(
       secureStore: store,
       rejectMarkers: rejectMarkers,
       connectivity: connectivity,
+      timers: timers,
     );
     addTearDown(client.dispose);
     await client.pair(
@@ -565,12 +570,18 @@ void main() {
     late StreamController<List<ConnectivityResult>> connectivity;
     late InMemorySecureStore store;
     late BridgeApiClient client;
+    late FakeTimers timers;
 
     setUp(() async {
+      timers = FakeTimers();
       connectivity = StreamController.broadcast();
       addTearDown(connectivity.close);
       store = InMemorySecureStore();
-      client = await register(store, connectivity: connectivity.stream);
+      client = await register(
+        store,
+        connectivity: connectivity.stream,
+        timers: timers,
+      );
       daemon.unreachable = true;
       await client.eraseLocally();
       await _waitFor(() => daemon.droppedRequests == 1);
@@ -585,6 +596,74 @@ void main() {
         AppSettingsStore.unpairedKey,
         PendingRevokeStore.storageKey,
       });
+    });
+
+    Future<void> nextRetryIn(Duration delay) async {
+      await _waitFor(() => timers.remaining.isNotEmpty);
+      expect(timers.remaining, [delay]);
+    }
+
+    test('is revoked once its Mac answers again, with no other event', () async {
+      var tries = daemon.droppedRequests;
+      for (final delay in const [
+        Duration(seconds: 30),
+        Duration(minutes: 1),
+        Duration(minutes: 2),
+        Duration(minutes: 5),
+        Duration(minutes: 5),
+      ]) {
+        await nextRetryIn(delay);
+        timers.elapse(delay);
+        tries += 1;
+        await _waitFor(() => daemon.droppedRequests == tries);
+      }
+      await nextRetryIn(const Duration(minutes: 5));
+
+      daemon.unreachable = false;
+      timers.elapse(const Duration(minutes: 5) - const Duration(seconds: 1));
+      expect(timers.remaining, [const Duration(seconds: 1)]);
+      timers.elapse(const Duration(seconds: 1));
+      await _waitFor(() => !isQueued());
+      expect(daemon.deleteSelfCalls, 1);
+      expect(store.snapshot, onlyRevocationMarker);
+
+      // The connectivity listener goes last, when nothing is left to revoke.
+      await _waitFor(() => !connectivity.hasListener);
+      await pumpEventQueue();
+      expect(timers.remaining, isEmpty);
+    });
+
+    test('is revoked by the timer while another Mac is paired', () async {
+      final other = await _FakeBridgeDaemon.start();
+      addTearDown(other.close);
+      await nextRetryIn(const Duration(seconds: 30));
+      final pairedTimers = FakeTimers();
+      final paired = await register(store, mac: other, timers: pairedTimers);
+      await _waitFor(() => pairedTimers.remaining.isNotEmpty);
+      expect(isQueued(), isTrue);
+
+      daemon.unreachable = false;
+      pairedTimers.elapse(const Duration(seconds: 30));
+      await _waitFor(() => !isQueued());
+      expect((daemon.deleteSelfCalls, other.deleteSelfCalls), (1, 0));
+      expect(paired.phase, BridgeConnectionPhase.paired);
+      await paired.listDevices();
+    });
+
+    test('is not retried in the background, and starts over on resume', () async {
+      await nextRetryIn(const Duration(seconds: 30));
+      timers.elapse(const Duration(seconds: 30));
+      await nextRetryIn(const Duration(minutes: 1));
+      client.onAppPaused();
+      expect(timers.remaining, isEmpty);
+      connectivity.add([ConnectivityResult.wifi]);
+      await _waitFor(() => daemon.droppedRequests == 3);
+      await pumpEventQueue();
+      expect(timers.remaining, isEmpty);
+
+      client.onAppResumed();
+      await _waitFor(() => daemon.droppedRequests == 4);
+      await nextRetryIn(const Duration(seconds: 30));
     });
 
     test('is revoked when the network returns, after failed tries', () async {
