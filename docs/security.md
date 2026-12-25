@@ -26,8 +26,7 @@ The daemon does not rate-limit requests; pairing codes and keys are too long to 
 - Push notifications are outgoing requests to Apple and Google. Their clear text is always `Dori 작업 완료`.
   The thread title and the thread they open are encrypted (AES-256-GCM) with a key only that phone and the Mac have.
   Those services see when a push is sent, its size and a random value per pairing.
-  For an Android phone that paired without such a key, Google also sees the app, space and thread IDs and an event
-  number, because older versions of the app show nothing without them. The thread title is never sent in clear.
+  See [Push notifications](#push-notifications).
 
 ## Pinned TLS
 
@@ -43,7 +42,6 @@ Deleting that file changes the identity, and every phone has to pair again.
 - The phone generates an Ed25519 key pair and sends the public key; the private key never leaves the phone.
 - The phone also creates a push key and sends it over the pinned connection. The phone keeps it in
   its secure storage; on iOS the app shares it with its notification extension through the keychain.
-  A phone that paired without one gets notifications without a thread title until it pairs again.
 - Every refusal is `401 {"error":"unauthorized"}` with no detail.
 
 ## Sessions and replay
@@ -73,6 +71,36 @@ Until then that Mac may still send pushes. The phone can no longer decrypt them 
 silent notice remains when the app is not open. If the app's notification extension fails to run or takes longer than
 about 30 seconds, iOS shows the push as it was sent, which says only `Dori 작업 완료`.
 
+## Push notifications
+
+- Each device gets a random pairing ID when it pairs, and every push to it carries that ID. The phone does not
+  show a push for another pairing and ignores a tap on it.
+- The phone creates an AES-256-GCM key for each pairing. The thread it is about, including its title, is
+  encrypted with it. The visible alert is always `Dori 작업 완료` until the phone decrypts the content.
+- A phone that paired without a key gets that alert with no thread title. For an Android phone of this kind,
+  Google also sees the app, space and thread IDs and an event number, because older versions of the app show
+  nothing without them. The thread title is never sent in clear.
+- iOS has no way to drop a push without the notification-filtering entitlement, which Apple grants on request.
+  While the app is not in the foreground, its extension turns a push from another pairing into one silent entry
+  with no content of that push.
+
+## Shared files
+
+The daemon copies a file from the Mac for the phone only if the local dori-dock CLI reports it in the thread
+the phone or the adapter's watch is reading, and it is either:
+
+- in the profile's `attachments/` directory and listed in that directory's `.index.jsonl`, or
+- named by a reply from Dori or a lane, as a file or as evidence.
+
+Text written by the owner never causes a file outside that index to be copied, also when the text of a later
+reply repeats the path; a reply that lists it as its evidence does share it. A path inside `attachments/` must
+still resolve inside it, so a symlink cannot lead out.
+
+A file the phone sends is copied to `outbox/` in the home as `<position>-<name>` for dori-dock to read. When
+the daemon shows that message again, it removes those names (and their full outbox paths) from the text and
+shows the files instead. It does so only for messages sent through the outbox, and only where the name stands
+on its own; all other text is left as written.
+
 ## Retention
 
 The phone chooses at pairing: disconnect after 7, 30 or 90 days without use, or never.
@@ -92,6 +120,7 @@ The daemon's home is `~/Library/Application Support/name14` unless configured ot
 | `tls/identity.pem` | 0600 | TLS private key and certificate |
 | `admin.sock` | 0600 | The `name14` command's channel; no network access |
 | `blobs/` | 0700 directories, 0600 files | Shared files, not encrypted, never deleted automatically |
+| `outbox/` | 0700 directories, 0600 files | Copies of files sent from a phone, never deleted automatically |
 | `bin/*` | 0755 | Installed programs |
 
 `push.json` and the key files are yours to create; give them mode 0600.

@@ -43,6 +43,7 @@ Every error body is `{"error":"<code>"}` (`error` schema) and carries no further
 | `bad_request` | 400, 413, 416, 426 | Malformed input; a file over the size limit (413); an invalid or unsatisfiable `Range` on `GET /v1/blobs/{sha256}` (416); a non-WebSocket request to `/v1/events` (426) |
 | `not_found` | 404 | Unknown app, device or file |
 | `app_error` | 502 | The app's adapter failed |
+| `app_error` | 500 | Internal daemon fault while storing or reading a file |
 
 ## Session signature
 

@@ -111,18 +111,24 @@ An unsolicited event (`adapter-event`): send `ready` once you watch a space, the
 ```
 
 To hand a file to the phone, ask the daemon to copy it into its store (`adapter-host-request`).
-The answer is a blob or an error (`adapter-host-response`):
+The answer is a blob or an error (`adapter-host-response`). Name either the `threads.get` call you are
+answering (`callId`, its request `id`), or the `space` and `thread` when a watch found the file:
 
 ```json
-{"id":"a1","method":"blobs.importPath","params":{"path":"/tmp/example/report.pdf"}}
+{"id":"a1","method":"blobs.importPath","params":{"path":"/tmp/example/report.pdf","callId":"h3"}}
 ```
+
+The daemon checks every path against the thread history that it reads itself from the dori-dock CLI
+([rules](security.md#shared-files)). It has this check only for the manifest `id` `dori-dock`, so it refuses
+`blobs.importPath` from any other adapter.
 
 Each side numbers its own requests, and answers may arrive in any order.
 A line with `method` is a request, a line with `event` is an event, and anything else is an answer.
 
 On HTTP, upload files with `PUT /v1/blobs` and pass their SHA-256 hashes in `threads.send`'s
-`attachments` array, with their names in `attachmentNames`. On stdio, the daemon replaces both with
-`attachmentPaths`, absolute paths to copies in its outbox. The daemon remembers the message-to-blob mapping so a later
+`attachments` array, with their names in the optional `attachmentNames` array, in the same order. On stdio,
+the daemon replaces both with `attachmentPaths`, absolute paths to copies in its outbox, each named
+`<position>-<name>`. The daemon remembers the message-to-blob mapping so a later
 `threads.get` can still return a file after the original moves. Download it with `GET /v1/blobs/{sha256}`.
 The stdio `threads.list` request also accepts `status` (`working`, `waiting` or `done`).
 
@@ -135,4 +141,8 @@ newer `finishedAt`. The daemon streams thread changes and completions on `/v1/ev
 1. Write a program that reads requests from stdin and writes answers and events to stdout, in any language.
 2. Implement the five methods on top of the tool's public interface. Do not read its private storage.
 3. Validate what you send against the schemas, using the fixtures as test input.
-4. Add a manifest with a new `id` to the daemon's `adapters/` directory.
+4. Add a manifest with a new `id` to the daemon's `adapters/` directory and restart the daemon.
+   `install-adapter` writes only the dori-dock manifest, so write yours by hand.
+
+Files sent from the phone reach any adapter through `attachmentPaths`. Sending a Mac file to the phone with
+`blobs.importPath` needs a matching history check in the daemon first.
