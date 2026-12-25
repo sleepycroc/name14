@@ -16,7 +16,8 @@ type segment struct {
 	Text string `json:"text"`
 	Name string `json:"name"`
 	Blob struct {
-		Name string `json:"name"`
+		SHA256 string `json:"sha256"`
+		Name   string `json:"name"`
 	} `json:"blob"`
 }
 
@@ -26,32 +27,41 @@ func (s segment) isFile() bool { return s.Type == "file" || s.Type == "missing_f
 // dori-dock reports a file that is gone from the Mac as text, so without this the phone would show the
 // name in the text and the restored file next to it.
 func markVanished(parts []json.RawMessage, saved []blobs.MessageFile) ([]json.RawMessage, error) {
+	if len(saved) == 0 {
+		return parts, nil
+	}
 	segments := make([]segment, len(parts))
-	files := 0
 	for i, raw := range parts {
 		if err := json.Unmarshal(raw, &segments[i]); err != nil {
 			return nil, err
 		}
-		if segments[i].isFile() {
-			files++
-		}
 	}
-	if files >= len(saved) {
-		return parts, nil
+	known := map[string]bool{}
+	for _, file := range saved {
+		known[file.Blob.SHA256] = true
 	}
 	// Files keep their order, so each one is looked for after the one before it.
 	next := 0
-	for _, file := range saved {
+	for i, file := range saved {
 		// A file sent from a phone has its outbox name on the Mac.
 		names := []string{outboxName(file.Position, file.Blob.Name), file.Blob.Name}
-		reported := slices.IndexFunc(segments[next:], func(s segment) bool {
-			return s.isFile() && slices.Contains(names, norm.NFC.String(s.Name+s.Blob.Name))
-		})
-		if reported >= 0 {
+		// Names repeat, so content decides which file a part is, unless the file changed since it was saved.
+		reports := func(s segment) bool {
+			named := slices.Contains(names, norm.NFC.String(s.Name+s.Blob.Name))
+			return s.Type == "missing_file" && named ||
+				s.Type == "file" && (s.Blob.SHA256 == file.Blob.SHA256 || named && !known[s.Blob.SHA256])
+		}
+		rest := segments[next:]
+		reported := slices.IndexFunc(rest, reports)
+		at, before, after := -1, "", ""
+		// Equal files are interchangeable: with fewer parts than files, an earlier mention is one of them.
+		if count(rest, reports) < count(saved[i:], func(f blobs.MessageFile) bool { return f.Blob.SHA256 == file.Blob.SHA256 }) {
+			at, before, after = findMention(rest, names)
+		}
+		if reported >= 0 && (at < 0 || reported < at) {
 			next += reported + 1
 			continue
 		}
-		at, before, after := findMention(segments[next:], names)
 		if at < 0 {
 			continue
 		}
@@ -80,6 +90,15 @@ func markVanished(parts []json.RawMessage, saved []blobs.MessageFile) ([]json.Ra
 		parts = slices.Replace(parts, at, at+1, encoded...)
 	}
 	return parts, nil
+}
+
+func count[T any](items []T, match func(T) bool) (n int) {
+	for _, item := range items {
+		if match(item) {
+			n++
+		}
+	}
+	return n
 }
 
 // findMention returns the index of the text that mentions a file by one of names, most specific first,
