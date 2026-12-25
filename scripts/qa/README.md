@@ -131,8 +131,36 @@ scripts/qa/node1.sh run devices
 scripts/qa/node1.sh cleanup
 ```
 
-`run` copies `name14-devclient` to a temporary directory on `node1` the first time.
+`run` and `put` copy `name14-devclient` to a temporary directory on `node1` the first time.
 `ping` shows whether the path is direct or through a relay (DERP); both are outside the LAN.
+
+## Chat and files
+
+These run after `pair` and `session`, on the Mac as `name14-devclient` or on `node1` as `scripts/qa/node1.sh run`.
+`--space` is a dori-dock profile ID. Each prints one JSON object, or one line per event, and a failure exits
+non-zero with the HTTP status and error code.
+
+| Command | Effect |
+|---|---|
+| `threads-list --space S [--query Q] [--status working\|waiting\|done]` | Lists threads; `--status` filters in the client |
+| `threads-get --space S --thread T` | One thread with its messages |
+| `send --space S [--thread T] --text TEXT [--attach PATH]... [--source text\|voice]` | Uploads each file, then sends with a new idempotency key |
+| `blob-get --sha SHA --out PATH` | Downloads a file and keeps it only if its SHA-256 matches |
+| `events [--since N] [--count K] [--timeout 60s]` | Prints K events (default 1) after sequence N, or fails at the timeout |
+
+On `node1`, `PATH` is a file there. This is S5 after `node1.sh ping`, `pair` and `session`:
+
+```sh
+scripts/qa/node1.sh run devices
+printf 'sent from node1\n' >"$RUN_TMP/note.txt"
+note=$(scripts/qa/node1.sh put "$RUN_TMP/note.txt")
+thread=$(scripts/qa/node1.sh run send --space qa --text "hello from node1" --attach "$note" | jq -r .threadId)
+scripts/qa/node1.sh run threads-list --space qa
+sha=$(scripts/qa/node1.sh run threads-get --space qa --thread "$thread" |
+  jq -r 'first(.messages[].segments[] | select(.type == "file") | .blob.sha256)')
+scripts/qa/node1.sh run blob-get --sha "$sha" --out "${note%/*}/downloaded"
+scripts/qa/node1.sh run events --since 0 --count 1
+```
 
 ## Scenarios
 
@@ -151,9 +179,9 @@ Save evidence as `.omo/evidence/remote-bridge/task-13-S<n>-*`, with a screenshot
 - [ ] **S4 Unpaired.** `sim.sh ios boot 17e`, then `ios install` and `ios launch`: only the pairing screen shows.
       Every route answers 401 without a token
       (`curl -k "https://$(tailscale ip -4):$NAME14_PORT/v1/devices"`), and so does a session signed with an unregistered key.
-- [ ] **S5 Another network.** `node1.sh ping`, then `node1.sh run` with `pair`, `session` and `devices`, then send a
-      message, list threads, get one, upload and download a blob, and receive an event over the WebSocket.
-      `name14-devclient` has no commands for the steps after `devices` yet; they must be added first.
+- [ ] **S5 Another network.** `node1.sh ping`, then `node1.sh run` with `pair` and `session`, then the commands
+      under Chat and files: send a message with an attachment, list threads, get one, download the blob, and receive
+      an event over the WebSocket.
       On the Mac, `curl -k "https://$(ipconfig getifaddr en0):$NAME14_PORT/"` is refused and `tailscale funnel status`
       shows no funnel. If `node1` is unreachable, report a blocker, not a pass.
 - [ ] **S6 Persistence.** `sim.sh ios terminate pro` and `sim.sh android force-stop`, then launch both: no pairing

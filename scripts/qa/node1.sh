@@ -12,6 +12,7 @@ usage() {
 usage: node1.sh COMMAND
   ping               tailscale ping -c 3 from this Mac
   run ARGS...        run name14-devclient ARGS on node1, copying it there first if needed; stdin is forwarded
+  put FILE           copy FILE into that directory and print its path there, for send --attach
   cleanup            delete the directory on node1
 EOF
 	exit 64
@@ -56,6 +57,16 @@ run() {
 	remote "NAME14_DEV=1 NAME14_HOME=$dir $dir/name14-devclient$args"
 }
 
+put() {
+	local dir name
+	[[ -f $1 ]] || die "$1 is not a file"
+	prepare
+	dir=$(remote_dir)
+	name=$(basename "$1")
+	scp -q -o BatchMode=yes -o ConnectTimeout=15 "$1" "$node:$dir/$name"
+	printf '%s\n' "$dir/$name"
+}
+
 cleanup() {
 	local dir
 	[[ -f $RUN_TMP/node1.dir ]] || return 0
@@ -74,6 +85,10 @@ ping) ping_node ;;
 run)
 	(($# >= 1)) || usage
 	run "$@"
+	;;
+put)
+	(($# == 1)) || usage
+	put "$1"
 	;;
 cleanup) cleanup ;;
 *) usage ;;
