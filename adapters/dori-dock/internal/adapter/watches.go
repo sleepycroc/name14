@@ -178,7 +178,7 @@ func (w *watches) importFiles(ctx context.Context, space, thread string) {
 	history, err := w.client.Messages(ctx, space, thread, dock.Page{})
 	if err == nil {
 		ctx = context.WithValue(ctx, watchSource{}, watchSource{space, thread})
-		_, err = w.mapper.Messages(ctx, space, history.Messages)
+		_, err = w.mapper.Messages(ctx, space, history)
 	}
 	if err != nil && ctx.Err() == nil {
 		w.log.Warn("could not import a changed thread's files", "space", space, "thread", thread, "err", err)

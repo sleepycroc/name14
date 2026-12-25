@@ -3,6 +3,8 @@ package adapter_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sleepycroc/name14/adapters/dori-dock/internal/adapter"
@@ -96,4 +98,50 @@ func TestOwnerAttachmentIsSharedOnlyAsAManagedCopy(t *testing.T) {
 	requireJSON(t, got["messages"].([]any)[0].(object)["segments"], marshal(t, []object{
 		{"type": "file", "blob": blob}, {"type": "missing_file", "name": "gone.txt"},
 	}))
+}
+
+func TestRelativeEvidenceIsSharedOnlyFromTheWorkingDirectory(t *testing.T) {
+	home := t.TempDir()
+	project := filepath.Join(home, "project")
+	report, outside := filepath.Join(project, "report.txt"), filepath.Join(home, "outside.txt")
+	if err := os.Mkdir(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{report, outside} {
+		if err := os.WriteFile(path, []byte(filepath.Base(path)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	message := func(id, role string) string {
+		return marshal(t, object{
+			"createdAt": "2026-12-25T00:00:00Z", "id": id, "role": role, "source": "cli", "segments": []object{},
+			"evidence": []string{"report.txt", "all tests passed", "../outside.txt"},
+			"evidenceFiles": []object{
+				{"index": 0, "path": report, "exists": true, "managed": false},
+				{"index": 2, "path": outside, "exists": true, "managed": false},
+			},
+		})
+	}
+	history := func(directory string) string {
+		return strings.Replace(messagesLine(message("m1", "lane")+","+message("m2", "owner")), "{", `{"workingDirectory":`+marshal(t, directory)+",", 1)
+	}
+	fake := newFakeDock(t)
+	h, _ := startAdapter(t, fake, adapter.DefaultTiming)
+	evidence := func() (lane, owner any) {
+		messages := h.result("threads.get", object{"space": "work", "thread": "4F0C2B9A"})["messages"].([]any)
+		return messages[0].(object)["evidence"], messages[1].(object)["evidence"]
+	}
+	const text = `[{"type":"text","text":"report.txt"},{"type":"text","text":"all tests passed"},{"type":"text","text":"../outside.txt"}]`
+
+	fake.answer("messages", messagesLine(message("m1", "lane")+","+message("m2", "owner"))) // An older dori-dock.
+	lane, _ := evidence()
+	requireJSON(t, lane, text)
+	fake.answer("messages", history(project))
+	lane, owner := evidence()
+	blob, _ := storeFile(report)
+	requireJSON(t, lane, marshal(t, []object{{"type": "file", "blob": blob}, {"type": "text", "text": "all tests passed"}, {"type": "text", "text": "../outside.txt"}}))
+	requireJSON(t, owner, text)
+	if paths := h.importedPaths(); !slices.Equal(paths, []string{report}) {
+		t.Errorf("imported %q", paths)
+	}
 }

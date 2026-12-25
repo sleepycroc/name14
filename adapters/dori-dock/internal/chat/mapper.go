@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -36,11 +37,11 @@ func NewMapper(importFile Importer, log *slog.Logger) *Mapper {
 	return &Mapper{importFile: importFile, log: log, imported: map[fileKey]Blob{}}
 }
 
-// Messages converts messages, importing the files they refer to.
-func (m *Mapper) Messages(ctx context.Context, space string, messages []dock.Message) ([]Message, error) {
+// Messages converts the messages of a page, importing the files they refer to.
+func (m *Mapper) Messages(ctx context.Context, space string, page dock.History) ([]Message, error) {
 	share := history.SegmentPolicy()
-	out := make([]Message, 0, len(messages))
-	for _, message := range messages {
+	out := make([]Message, 0, len(page.Messages))
+	for _, message := range page.Messages {
 		local := message.Role == "dori" || message.Role == "lane"
 		mapped := Message{
 			ID: message.ID, Role: message.Role, Source: message.Source,
@@ -59,12 +60,18 @@ func (m *Mapper) Messages(ctx context.Context, space string, messages []dock.Mes
 			}
 			mapped.Segments = append(mapped.Segments, part)
 		}
-		for _, evidence := range message.Evidence {
+		relative := make(map[int]string, len(message.EvidenceFiles))
+		for _, file := range message.EvidenceFiles {
+			if local && file.Index >= 0 && file.Index < len(message.Evidence) {
+				relative[file.Index] = history.RelativeFile(message.Evidence[file.Index], file.Path, page.WorkingDirectory)
+			}
+		}
+		for i, evidence := range message.Evidence {
 			if !local && evidencePath(evidence) != "" {
 				mapped.Evidence = append(mapped.Evidence, newText(filepath.Base(evidencePath(evidence))))
 				continue
 			}
-			part, err := m.evidence(ctx, space, message.ID, evidence)
+			part, err := m.evidence(ctx, space, message.ID, evidence, relative[i])
 			if err != nil {
 				return nil, err
 			}
@@ -90,9 +97,10 @@ func (m *Mapper) segment(ctx context.Context, space, message string, segment doc
 	}
 }
 
-func (m *Mapper) evidence(ctx context.Context, space, message, evidence string) (Part, error) {
+// evidence converts one entry. relative is the file it names with a relative path, or "".
+func (m *Mapper) evidence(ctx context.Context, space, message, evidence, relative string) (Part, error) {
 	text := newText(evidence)
-	if path := evidencePath(evidence); path != "" {
+	if path := cmp.Or(evidencePath(evidence), relative); path != "" {
 		return m.file(ctx, fileKey{space, message, path}, text)
 	}
 	if isURL(evidence) {

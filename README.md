@@ -30,6 +30,7 @@ Not yet proven on real hardware: push on an iPhone and on an Android phone
   under `/opt/homebrew`) is not visible to the LaunchAgent.
 - dori-dock with its `dori-dock api` commands, new enough that `dori-dock api messages` accepts `--before`
   and reports `attachmentsDirectory`. With an older one, files from the Mac are not shared with the phone.
+  Relative evidence opens on the phone once it also reports `workingDirectory`.
 - To build: Go 1.27, Flutter 3.50.1, Xcode for iOS, and JDK 17 for Android.
 
 ## Install
