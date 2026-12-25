@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 )
 
@@ -75,38 +76,47 @@ func TestOnlyTheTargetDeviceCanOpenItsPush(t *testing.T) {
 	}
 }
 
-func TestNoPayloadCarriesThreadContentInClear(t *testing.T) {
-	secret := Notification{Title: "SECRET-title", App: "SECRET-app", Space: "SECRET-space", Thread: "SECRET-thread", Seq: 987654321}
-	withoutKeys := bothDevices()
-	for i := range withoutKeys.tokens {
-		withoutKeys.tokens[i].Key = nil
+func withoutKeys() *memoryStore {
+	store := bothDevices()
+	for i := range store.tokens {
+		store.tokens[i].Key = nil
 	}
-	for name, store := range map[string]*memoryStore{"with keys": bothDevices(), "without keys": withoutKeys} {
+	return store
+}
+
+func TestClearPayloadContent(t *testing.T) {
+	secret := Notification{Title: "SECRET-title", App: "SECRET-app", Space: "SECRET-space", Thread: "SECRET-thread", Seq: 987654321}
+	values := []string{"SECRET-title", "SECRET-app", "SECRET-space", "SECRET-thread", "987654321"}
+	for name, test := range map[string]struct {
+		store *memoryStore
+		// What the FCM push may show. An APNs push never shows anything.
+		fcmClear []string
+	}{
+		"with keys":    {bothDevices(), nil},
+		"without keys": {withoutKeys(), []string{"SECRET-app", "SECRET-space", "SECRET-thread", "987654321"}},
+	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newFakeServer(t, reply{status: http.StatusOK, expiresIn: 3599})
-			if err := newTestDispatcher(t, fake, store, unchanged).Notify(t.Context(), secret); err != nil {
+			if err := newTestDispatcher(t, fake, test.store, unchanged).Notify(t.Context(), secret); err != nil {
 				t.Fatal(err)
 			}
-			pushes := append(fake.requestsTo("/3/device/"), fake.requestsTo("/v1/")...)
-			if len(pushes) != 2 {
-				t.Fatalf("got %d pushes, want 2", len(pushes))
-			}
-			for _, push := range pushes {
-				if bytes.Contains(push.body, []byte("SECRET")) || bytes.Contains(push.body, []byte("987654321")) {
-					t.Errorf("clear content in %s: %s", push.path, push.body)
+			apns, fcm := only(t, fake.requestsTo("/3/device/")).body, only(t, fake.requestsTo("/v1/")).body
+			for _, value := range values {
+				if bytes.Contains(apns, []byte(value)) {
+					t.Errorf("APNs push shows %s: %s", value, apns)
+				}
+				if got, want := bytes.Contains(fcm, []byte(value)), slices.Contains(test.fcmClear, value); got != want {
+					t.Errorf("FCM push shows %s = %t, want %t: %s", value, got, want, fcm)
 				}
 			}
 		})
 	}
 }
 
+// mobile/test/features/legacy_push_test.dart shows that the previous Android client displays this FCM fixture.
 func TestAPhoneWithoutAKeyGetsTheGenericAlert(t *testing.T) {
 	fake := newFakeServer(t, reply{status: http.StatusOK, expiresIn: 3599})
-	store := bothDevices()
-	for i := range store.tokens {
-		store.tokens[i].Key = nil
-	}
-	if err := newTestDispatcher(t, fake, store, unchanged).Notify(t.Context(), notification); err != nil {
+	if err := newTestDispatcher(t, fake, withoutKeys(), unchanged).Notify(t.Context(), notification); err != nil {
 		t.Fatal(err)
 	}
 	assertEqual(t, "APNs payload", parse(t, only(t, fake.requestsTo("/3/device/")).body), fixture(t, "push-apns-payload.no-key.json"))

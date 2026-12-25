@@ -11,11 +11,58 @@
     },
     "sealed": {
       "$ref": "common.schema.json#/$defs/sealedPush"
+    },
+    "body": {
+      "const": ""
+    },
+    "app": {
+      "type": "string",
+      "minLength": 1
+    },
+    "space": {
+      "type": "string",
+      "minLength": 1
+    },
+    "thread": {
+      "type": "string",
+      "minLength": 1
+    },
+    "seq": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
     }
   },
   "required": [
     "title",
     "pairing"
+  ],
+  "oneOf": [
+    {
+      "title": "For a phone that paired with a push key",
+      "properties": {
+        "body": false,
+        "app": false,
+        "space": false,
+        "thread": false,
+        "seq": false
+      },
+      "required": [
+        "sealed"
+      ]
+    },
+    {
+      "title": "For a phone that paired without one",
+      "properties": {
+        "sealed": false
+      },
+      "required": [
+        "body",
+        "app",
+        "space",
+        "thread",
+        "seq"
+      ]
+    }
   ],
   "additionalProperties": false
 }

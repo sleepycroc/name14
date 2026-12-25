@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,20 +32,26 @@ type fcmRequest struct {
 
 // fcmMessage has no notification block: the app shows the notification itself.
 type fcmMessage struct {
-	Token   string     `json:"token"`
-	Data    fcmData    `json:"data"`
-	Android fcmAndroid `json:"android"`
-}
-
-// fcmData values are all strings because FCM accepts nothing else.
-type fcmData struct {
-	Title   string `json:"title"`
-	Pairing string `json:"pairing"`
-	Sealed  string `json:"sealed,omitempty"`
+	Token string `json:"token"`
+	// FCM accepts only string values.
+	Data    map[string]string `json:"data"`
+	Android fcmAndroid        `json:"android"`
 }
 
 type fcmAndroid struct {
 	Priority string `json:"priority"`
+}
+
+func fcmData(m message) map[string]string {
+	data := map[string]string{"title": alertTitle, "pairing": m.pairing}
+	if m.legacy == nil {
+		data["sealed"] = m.sealed
+		return data
+	}
+	data["body"] = ""
+	data["app"], data["space"], data["thread"] = m.legacy.app, m.legacy.space, m.legacy.thread
+	data["seq"] = strconv.FormatInt(m.legacy.seq, 10)
+	return data
 }
 
 func (s *fcmSender) send(ctx context.Context, m message) error {
@@ -54,7 +61,7 @@ func (s *fcmSender) send(ctx context.Context, m message) error {
 	}
 	payload, err := json.Marshal(fcmRequest{Message: fcmMessage{
 		Token:   m.token,
-		Data:    fcmData{Title: alertTitle, Pairing: m.pairing, Sealed: m.sealed},
+		Data:    fcmData(m),
 		Android: fcmAndroid{Priority: "HIGH"},
 	}})
 	if err != nil {
