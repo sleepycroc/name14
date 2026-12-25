@@ -59,6 +59,9 @@ class FakeChatApiClient extends BridgeApiClient {
   final StreamController<BridgeEvent> eventBus =
       StreamController<BridgeEvent>.broadcast();
 
+  Map<String, dynamic> pushConfig = const <String, dynamic>{};
+  final List<(String provider, String token)> postedPushTokens =
+      <(String, String)>[];
   final StreamController<void> connectionBus =
       StreamController<void>.broadcast();
   final List<String> downloadedShas = <String>[];
@@ -108,6 +111,17 @@ class FakeChatApiClient extends BridgeApiClient {
 
   void emitEvent(BridgeEvent event) {
     eventBus.add(event);
+  }
+
+  @override
+  Future<Map<String, dynamic>> fetchPushConfig() async => pushConfig;
+
+  @override
+  Future<void> registerPushToken({
+    required String provider,
+    required String token,
+  }) async {
+    postedPushTokens.add((provider, token));
   }
 
   @override
