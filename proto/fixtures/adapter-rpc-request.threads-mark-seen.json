@@ -1,0 +1,8 @@
+{
+  "id": "h5",
+  "method": "threads.markSeen",
+  "params": {
+    "space": "work",
+    "thread": "4F0C2B9A"
+  }
+}

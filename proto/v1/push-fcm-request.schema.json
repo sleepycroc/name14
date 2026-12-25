@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FCM HTTP v1 messages:send body; data-only, so a notification block is invalid",
+  "type": "object",
+  "properties": {
+    "message": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 1
+        },
+        "data": {
+          "$ref": "push-fcm-data.schema.json"
+        },
+        "android": {
+          "type": "object",
+          "properties": {
+            "priority": {
+              "const": "HIGH"
+            }
+          },
+          "required": [
+            "priority"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "token",
+        "data",
+        "android"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "message"
+  ],
+  "additionalProperties": false
+}

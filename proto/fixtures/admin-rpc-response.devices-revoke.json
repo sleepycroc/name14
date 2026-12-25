@@ -1,0 +1,7 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "status": "revoked dev_3f9c2a7b1e604d58"
+  }
+}

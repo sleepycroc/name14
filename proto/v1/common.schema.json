@@ -343,6 +343,68 @@
         "evidence"
       ],
       "additionalProperties": false
+    },
+    "device": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/opaqueId"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "$ref": "#/$defs/platform"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "lastSeenAt": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "retention": {
+          "$ref": "#/$defs/retention"
+        },
+        "current": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "platform",
+        "createdAt",
+        "lastSeenAt",
+        "retention",
+        "current"
+      ],
+      "additionalProperties": false
+    },
+    "rpcId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "adapterError": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "bad_request",
+            "not_found",
+            "app_error"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
     }
   }
 }

@@ -1,0 +1,7 @@
+{
+  "id": "h3",
+  "error": {
+    "code": "not_found",
+    "message": "no such thread"
+  }
+}

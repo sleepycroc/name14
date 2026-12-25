@@ -1,6 +1,7 @@
 # Wire contract (v1)
 
-JSON Schemas (draft 2020-12) for everything a phone and the Mac exchange, with golden samples.
+JSON Schemas (draft 2020-12), with golden samples, for everything the phone, the daemon, its terminal command,
+its adapters and the push services exchange.
 
 - `v1/<name>.schema.json` describes one body. `v1/common.schema.json` holds the shared types.
 - `fixtures/<name>.json` or `fixtures/<name>.<variant>.json` is a sample of schema `<name>`.
@@ -91,5 +92,53 @@ The envelope is `{seq, type, app, space, payload}`.
 ## Push notifications
 
 - iOS receives `push-apns-payload`.
-- Android receives `push-fcm-data` as a data-only message with high priority and no `notification` block.
-  The app shows the notification itself.
+- For Android, the daemon posts `push-fcm-request` to FCM HTTP v1 (`messages:send`). It is a data-only message
+  with priority `HIGH` and no `notification` block. The app receives `push-fcm-data` and shows the notification itself.
+
+## Adapter stdio
+
+The daemon runs each adapter as a child process. Both sides write one JSON object per line (NDJSON):
+the daemon to the adapter's stdin, the adapter to its stdout.
+
+| Direction | Message | Schema |
+|---|---|---|
+| Daemon to adapter | `{id, method, params}`, a chat@1 call | `adapter-rpc-request` |
+| Adapter to daemon | `{id, result}` or `{id, error}` | `adapter-rpc-response` |
+| Adapter to daemon | `{event, space, payload}`, unsolicited | `adapter-event` |
+| Adapter to daemon | `{id, method: "blobs.importPath", params: {path}}` | `adapter-host-request` |
+| Daemon to adapter | `{id, result}` (a blob) or `{id, error}` | `adapter-host-response` |
+
+- A line with `method` is a request, a line with `event` is an event, and any other line is a response.
+- The requester chooses `id`, and the response repeats it. Each direction has its own ids, so the two may overlap.
+  Responses may arrive in any order.
+- `error` is `{code, message}` with code `bad_request`, `not_found` or `app_error`. The phone receives only the code;
+  `message` is for the daemon's log.
+- `thread.changed` and `thread.done` carry `{thread}`. The daemon forwards them as WebSocket frames
+  (`event` schema): `event` becomes `type`, and `seq` and `app` are added.
+- `ready` means the adapter now watches that space. It is not forwarded to phones.
+- `blobs.importPath` copies the file at an absolute Mac path into the blob store. Paths stay on this channel.
+
+## Admin socket
+
+The `name14` command talks to the daemon over the Unix socket `$NAME14_HOME/admin.sock` (mode 0600)
+with JSON-RPC 2.0: one `admin-rpc-request` and one `admin-rpc-response` per connection.
+
+| Method | Params | Result |
+|---|---|---|
+| `pair` | `{dev?}`; `dev` adds the loopback and emulator hosts | `{link}` |
+| `devices.list` | `{}` | `{devices}`, an empty array when none; `current` is always false |
+| `devices.revoke` | `{id}`, a device id or unique prefix | `{status}` |
+| `status` | `{}` | `{status}` |
+
+`status` is text for the terminal. Failures return `error: {code, message}`:
+code -32600 with a `null` id for an invalid request, and -32000 when the method fails.
+
+## Development-only routes
+
+Available only when the daemon runs with `NAME14_DEV=1`; otherwise they return 404.
+
+| Route | Request | Success |
+|---|---|---|
+| `POST /v1/dev/push-token` | `push-token-request`: `{provider: "apns"\|"fcm", token}` | 204 |
+
+It needs the same `Authorization` header as other routes and registers a synthetic push token for the calling device.

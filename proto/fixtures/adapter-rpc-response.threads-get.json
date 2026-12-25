@@ -1,0 +1,107 @@
+{
+  "id": "h3",
+  "result": {
+    "thread": {
+      "id": "4F0C2B9A",
+      "title": "로그인 버그 수정",
+      "displayTitle": "로그인 버그 수정",
+      "status": "done",
+      "createdAt": "2026-12-25T08:00:00Z",
+      "updatedAt": "2026-12-25T09:00:00Z",
+      "finishedAt": "2026-12-25T09:00:00Z",
+      "lastSeenAt": "2026-12-25T08:30:00Z",
+      "laneKey": "fix-login",
+      "laneStatus": "verified-done",
+      "unseenDone": true
+    },
+    "messages": [
+      {
+        "id": "m1",
+        "role": "owner",
+        "source": "voice",
+        "createdAt": "2026-12-25T08:00:00Z",
+        "laneKey": null,
+        "segments": [
+          {
+            "type": "text",
+            "text": "이 화면 고쳐줘 "
+          },
+          {
+            "type": "file",
+            "blob": {
+              "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+              "size": 48213,
+              "name": "화면.png",
+              "mime": "image/png"
+            }
+          },
+          {
+            "type": "missing_file",
+            "name": "old.log"
+          }
+        ],
+        "evidence": []
+      },
+      {
+        "id": "m2",
+        "role": "system",
+        "source": "cli",
+        "createdAt": "2026-12-25T08:01:00Z",
+        "laneKey": null,
+        "segments": [
+          {
+            "type": "text",
+            "text": "Dori named this thread \"로그인 버그 수정\""
+          }
+        ],
+        "evidence": []
+      },
+      {
+        "id": "m3",
+        "role": "lane",
+        "source": "cli",
+        "createdAt": "2026-12-25T08:50:00Z",
+        "laneKey": "fix-login",
+        "segments": [
+          {
+            "type": "text",
+            "text": "테스트 통과"
+          }
+        ],
+        "evidence": [
+          {
+            "type": "url",
+            "url": "https://github.com/sleepycroc/name14/pull/1"
+          },
+          {
+            "type": "file",
+            "blob": {
+              "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+              "size": 120450,
+              "name": "report.pdf",
+              "mime": "application/pdf"
+            }
+          },
+          {
+            "type": "text",
+            "text": "go test ./... ok"
+          }
+        ]
+      },
+      {
+        "id": "m4",
+        "role": "dori",
+        "source": "cli",
+        "createdAt": "2026-12-25T09:00:00Z",
+        "laneKey": null,
+        "segments": [
+          {
+            "type": "text",
+            "text": "수정했어요."
+          }
+        ],
+        "evidence": []
+      }
+    ]
+  }
+}

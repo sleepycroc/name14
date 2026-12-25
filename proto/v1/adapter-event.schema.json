@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Adapter to daemon: unsolicited event",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "event": {
+          "enum": [
+            "thread.changed",
+            "thread.done"
+          ]
+        },
+        "space": {
+          "type": "string",
+          "minLength": 1
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "thread": {
+              "$ref": "common.schema.json#/$defs/thread"
+            }
+          },
+          "required": [
+            "thread"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "event",
+        "space",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "ready"
+        },
+        "space": {
+          "type": "string",
+          "minLength": 1
+        },
+        "payload": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "event",
+        "space",
+        "payload"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

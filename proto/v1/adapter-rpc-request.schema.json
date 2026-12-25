@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Daemon to adapter: chat@1 call",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/rpcId"
+        },
+        "method": {
+          "const": "spaces.list"
+        },
+        "params": {
+          "$ref": "chat-spaces-list-params.schema.json"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/rpcId"
+        },
+        "method": {
+          "const": "threads.list"
+        },
+        "params": {
+          "$ref": "chat-threads-list-params.schema.json"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/rpcId"
+        },
+        "method": {
+          "const": "threads.get"
+        },
+        "params": {
+          "$ref": "chat-threads-get-params.schema.json"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/rpcId"
+        },
+        "method": {
+          "const": "threads.send"
+        },
+        "params": {
+          "$ref": "chat-threads-send-params.schema.json"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/rpcId"
+        },
+        "method": {
+          "const": "threads.markSeen"
+        },
+        "params": {
+          "$ref": "chat-threads-mark-seen-params.schema.json"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

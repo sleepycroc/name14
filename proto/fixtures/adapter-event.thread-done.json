@@ -1,0 +1,19 @@
+{
+  "event": "thread.done",
+  "space": "work",
+  "payload": {
+    "thread": {
+      "id": "4F0C2B9A",
+      "title": "로그인 버그 수정",
+      "displayTitle": "로그인 버그 수정",
+      "status": "done",
+      "createdAt": "2026-12-25T08:00:00Z",
+      "updatedAt": "2026-12-25T09:00:00Z",
+      "finishedAt": "2026-12-25T09:00:00Z",
+      "lastSeenAt": "2026-12-25T08:30:00Z",
+      "laneKey": "fix-login",
+      "laneStatus": "verified-done",
+      "unseenDone": true
+    }
+  }
+}

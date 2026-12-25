@@ -3,40 +3,6 @@
   "title": "GET /v1/devices response: active devices",
   "type": "array",
   "items": {
-    "type": "object",
-    "properties": {
-      "id": {
-        "$ref": "common.schema.json#/$defs/opaqueId"
-      },
-      "name": {
-        "type": "string",
-        "minLength": 1
-      },
-      "platform": {
-        "$ref": "common.schema.json#/$defs/platform"
-      },
-      "createdAt": {
-        "$ref": "common.schema.json#/$defs/timestamp"
-      },
-      "lastSeenAt": {
-        "$ref": "common.schema.json#/$defs/timestamp"
-      },
-      "retention": {
-        "$ref": "common.schema.json#/$defs/retention"
-      },
-      "current": {
-        "type": "boolean"
-      }
-    },
-    "required": [
-      "id",
-      "name",
-      "platform",
-      "createdAt",
-      "lastSeenAt",
-      "retention",
-      "current"
-    ],
-    "additionalProperties": false
+    "$ref": "common.schema.json#/$defs/device"
   }
 }
