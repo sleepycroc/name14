@@ -129,10 +129,19 @@ func TestRevocationDuringUpgrade(t *testing.T) {
 	closed(ctx, t, c)
 }
 
+func TestDevPushTokenRequiresDevModeAndAuthentication(t *testing.T) {
+	p := registry.PushToken{Provider: "fcm", Token: "dev"}
+	production := setup(t, false)
+	a := production.pair(7)
+	status(t, production.request("POST dev/push-token", "", p), 404)
+	status(t, production.request("POST dev/push-token", a.token, p), 404)
+	dev := setup(t, true)
+	denied(t, dev.request("POST dev/push-token", "", p), "unauthorized")
+}
+
 func TestConnectedSocketRefreshesSeenAndReplays(t *testing.T) {
 	f := setup(t, false)
 	a := f.pair(7)
-	status(t, f.request("POST dev/push-token", a.token, registry.PushToken{Provider: "fcm", Token: "dev"}), 404)
 	h := httptest.NewServer(f)
 	defer h.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

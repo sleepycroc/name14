@@ -19,8 +19,8 @@ import (
 )
 
 type Params struct {
-	Dev bool   `json:"dev"`
-	ID  string `json:"id"`
+	Dev bool   `json:"dev,omitempty"`
+	ID  string `json:"id,omitempty"`
 }
 type Request struct {
 	Version string          `json:"jsonrpc"`
@@ -30,7 +30,7 @@ type Request struct {
 }
 type Result struct {
 	Link    string            `json:"link,omitempty"`
-	Devices []registry.Device `json:"devices,omitempty"`
+	Devices []registry.Device `json:"devices,omitzero"`
 	Status  string            `json:"status,omitempty"`
 }
 type rpcError struct {

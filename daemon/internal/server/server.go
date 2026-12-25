@@ -26,13 +26,15 @@ func DeviceID(ctx context.Context) registry.DeviceID {
 	return id
 }
 
+const devPushRoute = "POST /v1/dev/push-token"
+
 func New(service pairing.Service, m *auth.Manager, dev bool) *Server {
 	s := &Server{service, m, http.NewServeMux()}
 	s.mux.HandleFunc("GET /v1/devices", s.list)
 	s.mux.HandleFunc("DELETE /v1/devices/{id}", s.revoke)
 	s.mux.HandleFunc("POST /v1/push-token", s.push)
 	if dev {
-		s.mux.HandleFunc("POST /v1/dev/push-token", s.push)
+		s.mux.HandleFunc(devPushRoute, s.push)
 	}
 	s.mux.HandleFunc("GET /v1/events", s.events)
 	return s
@@ -73,6 +75,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	w.Header().Set("Cache-Control", "no-store")
 	switch r.Method + " " + r.URL.Path {
+	case devPushRoute:
+		if _, pattern := s.mux.Handler(r); pattern != devPushRoute {
+			failure(w, 404, "not_found")
+			return
+		}
 	case "POST /v1/pair":
 		var p pairing.Request
 		if !decode(w, r, &p) {

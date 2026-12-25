@@ -29,7 +29,7 @@ func run(args []string) error {
 		q.Method = "status"
 	case len(args) == 1 && args[0] == "devices":
 		q.Method = "devices.list"
-	case len(args) == 3 && args[0] == "devices" && args[1] == "revoke":
+	case len(args) == 3 && args[0] == "devices" && args[1] == "revoke" && args[2] != "":
 		q.Method = "devices.revoke"
 		q.Params.ID = args[2]
 	case (len(args) == 1 || len(args) == 2 && args[1] == "--dev") && args[0] == "pair":
