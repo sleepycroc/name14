@@ -1,0 +1,4 @@
+{
+  "provider": "fcm",
+  "token": "fixture-fcm-registration-token"
+}

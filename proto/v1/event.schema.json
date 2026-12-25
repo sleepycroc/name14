@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GET /v1/events WebSocket frame",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "enum": [
+            "thread.changed",
+            "thread.done"
+          ]
+        },
+        "app": {
+          "$ref": "common.schema.json#/$defs/opaqueId"
+        },
+        "space": {
+          "type": "string",
+          "minLength": 1
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "thread": {
+              "$ref": "common.schema.json#/$defs/thread"
+            }
+          },
+          "required": [
+            "thread"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "seq",
+        "type",
+        "app",
+        "space",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "type": {
+          "enum": [
+            "devices.changed",
+            "revoked",
+            "resync"
+          ]
+        },
+        "app": {
+          "type": "null"
+        },
+        "space": {
+          "type": "null"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "seq",
+        "type",
+        "app",
+        "space",
+        "payload"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

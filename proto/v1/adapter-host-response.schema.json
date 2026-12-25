@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Daemon to adapter: reply to a host call",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/rpcId"
+        },
+        "result": {
+          "$ref": "common.schema.json#/$defs/blob"
+        }
+      },
+      "required": [
+        "id",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/rpcId"
+        },
+        "error": {
+          "$ref": "common.schema.json#/$defs/adapterError"
+        }
+      },
+      "required": [
+        "id",
+        "error"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

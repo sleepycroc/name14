@@ -1,0 +1,7 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "link": "name14://pair?v=1&h=100.64.0.1&p=7414&fp=c0ffee00112233445566778899aabbccddeeff00112233445566778899aabbcc&c=MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U&n=MacBook%20Pro"
+  }
+}

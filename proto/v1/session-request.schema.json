@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /v1/session request",
+  "type": "object",
+  "properties": {
+    "deviceId": {
+      "$ref": "common.schema.json#/$defs/opaqueId"
+    },
+    "timestamp": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "nonce": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "pattern": "^[A-Za-z0-9+/]{22}==$"
+    },
+    "signature": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "pattern": "^[A-Za-z0-9+/]{86}==$"
+    }
+  },
+  "required": [
+    "deviceId",
+    "timestamp",
+    "nonce",
+    "signature"
+  ],
+  "additionalProperties": false
+}

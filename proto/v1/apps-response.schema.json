@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GET /v1/apps response",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "common.schema.json#/$defs/opaqueId"
+      },
+      "contract": {
+        "const": "chat@1"
+      }
+    },
+    "required": [
+      "id",
+      "contract"
+    ],
+    "additionalProperties": false
+  }
+}

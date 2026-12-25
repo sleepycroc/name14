@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FCM data map delivered to Android; FCM requires every value to be a string",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "body": {
+      "type": "string"
+    },
+    "app": {
+      "type": "string",
+      "minLength": 1
+    },
+    "space": {
+      "type": "string",
+      "minLength": 1
+    },
+    "thread": {
+      "type": "string",
+      "minLength": 1
+    },
+    "seq": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    }
+  },
+  "required": [
+    "title",
+    "body",
+    "app",
+    "space",
+    "thread",
+    "seq"
+  ],
+  "additionalProperties": false
+}

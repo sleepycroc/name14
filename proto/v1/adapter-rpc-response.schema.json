@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Adapter to daemon: reply to a chat@1 call; the result follows the call's method",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/rpcId"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "chat-spaces-list-result.schema.json"
+            },
+            {
+              "$ref": "chat-threads-list-result.schema.json"
+            },
+            {
+              "$ref": "chat-threads-get-result.schema.json"
+            },
+            {
+              "$ref": "chat-threads-send-result.schema.json"
+            },
+            {
+              "$ref": "chat-threads-mark-seen-result.schema.json"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/rpcId"
+        },
+        "error": {
+          "$ref": "common.schema.json#/$defs/adapterError"
+        }
+      },
+      "required": [
+        "id",
+        "error"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

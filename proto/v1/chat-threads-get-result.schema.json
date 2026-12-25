@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "chat@1 threads.get result",
+  "type": "object",
+  "properties": {
+    "thread": {
+      "$ref": "common.schema.json#/$defs/thread"
+    },
+    "messages": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/message"
+      }
+    }
+  },
+  "required": [
+    "thread",
+    "messages"
+  ],
+  "additionalProperties": false
+}

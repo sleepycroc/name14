@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "devices.revoke",
+  "params": {
+    "id": "dev_3f9c"
+  }
+}

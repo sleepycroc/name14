@@ -1,0 +1,9 @@
+{
+  "id": "h3",
+  "method": "threads.get",
+  "params": {
+    "space": "work",
+    "thread": "4F0C2B9A",
+    "limit": 200
+  }
+}
