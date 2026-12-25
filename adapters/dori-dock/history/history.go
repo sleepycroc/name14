@@ -35,6 +35,23 @@ func OriginalID(public string, ids []string) string {
 	return ""
 }
 
+// Within reports whether path is spelled as a path inside dir.
+// Check the original spelling before resolving anything: a path
+// cannot gain access by normalizing away parent components.
+func Within(dir, path string) bool {
+	return filepath.IsAbs(dir) && strings.HasPrefix(path, dir+string(filepath.Separator)) && filepath.Clean(path) == path
+}
+
+// RelativeFile returns the file that dori-dock resolved a relative evidence entry to, or "" when the entry is not
+// relative or the file is not inside the profile's working directory. A lane that names a full path chose that
+// very file; a relative one is only meant for the project.
+func RelativeFile(evidence, file, workingDirectory string) string {
+	if filepath.IsAbs(evidence) || strings.HasPrefix(evidence, "file:") || !Within(workingDirectory, file) {
+		return ""
+	}
+	return file
+}
+
 // SegmentPolicy consumes file segments oldest first, scoped to one thread
 // snapshot. The CLI recognizes a path even in a quotation. Repeating an
 // owner-only mention in a reply does not make it a new local share.

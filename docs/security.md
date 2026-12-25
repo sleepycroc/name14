@@ -113,6 +113,10 @@ the path; a reply that lists it as its evidence does share it. Inside dori-dock'
 managed copies are shared, and a path there must still resolve inside it, so a symlink cannot lead out.
 name14 takes all of this from `dori-dock api messages` and reads none of dori-dock's private files.
 
+Evidence can name a file relative to the profile's working folder in dori-dock. Such a file is shared only if it
+really is inside that folder: a path that leads out with `..` or through a link stays private, and the phone shows it
+as text. A full path in evidence is shared wherever it is.
+
 `managed` means that dori-dock recorded the copy in its own store and that the file is inside the real attachments
 directory. name14 trusts that store, including its attachment index: anyone who can write to it already runs as you
 and can read your files, so writes to it are outside the threat model. An entry that leads outside the real

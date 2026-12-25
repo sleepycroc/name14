@@ -150,8 +150,9 @@ the daemon to the adapter's stdin, the adapter to its stdout.
 - `blobs.importPath` links to the active `threads.get` via `callId`; an independent watch supplies
   `space` and `thread` instead. The daemon checks the requested thread through the local CLI.
   A file segment that dori-dock reports as its own copy of an attachment (`managed`) is allowed. Only Dori
-  and lane messages can authorize other file segments or evidence. Owner text is not authorization, including
-  when a reply repeats an owner-only file reference in the same thread. Paths stay on this channel.
+  and lane messages can authorize other file segments or evidence, and relative evidence only inside the
+  profile's working folder. Owner text is not authorization, including when a reply repeats an owner-only file
+  reference in the same thread. Paths stay on this channel.
 
 ## Admin socket
 

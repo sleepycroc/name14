@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sleepycroc/name14/adapters/dori-dock/history"
 	"github.com/sleepycroc/name14/daemon/internal/blobs"
 )
 
@@ -103,6 +104,52 @@ func TestImportGrantsAreLocalToOneHistory(t *testing.T) {
 	}
 }
 
+func TestRelativeEvidenceGrantsStayInTheWorkingDirectory(t *testing.T) {
+	f := setup(t)
+	home := f.cfg.Home
+	project := filepath.Join(home, "project")
+	attachments := filepath.Join(project, "t", "attachments")
+	check(t, os.MkdirAll(attachments, 0700))
+	for _, path := range []string{"outside.txt", "project/report.txt", "project/owner.txt", "project/t/attachments/loose.txt"} {
+		check(t, os.WriteFile(filepath.Join(home, path), []byte(path), 0600))
+	}
+	check(t, os.Symlink(filepath.Join(home, "outside.txt"), filepath.Join(project, "link.txt")))
+	message := func(role string, evidence ...string) map[string]any {
+		var files []any
+		for i, value := range evidence {
+			files = append(files, map[string]any{"index": i, "path": filepath.Join(project, value), "exists": true, "managed": false})
+		}
+		return map[string]any{"id": role, "role": role, "evidence": evidence, "evidenceFiles": files}
+	}
+	for thread, directory := range map[string]string{"T": project, "old": ""} {
+		data, err := json.Marshal(map[string]any{
+			"api": 1, "thread": map[string]string{"id": thread}, "attachmentsDirectory": attachments, "workingDirectory": directory,
+			"messages": []any{message("lane", "report.txt", "../outside.txt", "link.txt", "t/attachments/loose.txt"), message("owner", "owner.txt")},
+		})
+		check(t, err)
+		check(t, os.WriteFile(filepath.Join(home, thread+".json"), data, 0600))
+	}
+	bin := filepath.Join(home, "test-cli")
+	check(t, os.WriteFile(bin, []byte("#!/bin/sh\ncat \"$DORI_DOCK_HOME/$6.json\"\n"), 0700))
+	m := Manifest{App: App{"dori-dock", "chat@1"}, Env: map[string]string{"DORI_DOCK_HOME": home, "DORI_DOCK_BIN": bin}}
+	c := connection{manifest: m, pending: map[string]pendingCall{}}
+	allowed := func(thread, path string) bool {
+		_, err := c.importAllowed(t.Context(), f.cfg.Store, importParams{Path: filepath.Join(project, path), threadRef: threadRef{"t", thread}})
+		return err == nil
+	}
+	if !allowed("T", "report.txt") {
+		t.Error("file in the working directory refused")
+	}
+	for _, path := range []string{"../outside.txt", "link.txt", "t/attachments/loose.txt", "owner.txt"} {
+		if allowed("T", path) {
+			t.Errorf("%s shared", path)
+		}
+	}
+	if allowed("old", "report.txt") {
+		t.Error("file shared without a known working directory")
+	}
+}
+
 func TestConfinedRequiresCanonicalPathAndLocalDestination(t *testing.T) {
 	dir := t.TempDir()
 	copyPath := filepath.Join(dir, "copy")
@@ -115,7 +162,7 @@ func TestConfinedRequiresCanonicalPathAndLocalDestination(t *testing.T) {
 	link := filepath.Join(dir, "link")
 	check(t, os.Symlink(outside, link))
 	for _, candidate := range []string{outside, link, dir + "/folder/../copy", dir + "-other/copy"} {
-		if within(dir, candidate) && candidate != link {
+		if history.Within(dir, candidate) && candidate != link {
 			t.Errorf("accepted spelling %q", candidate)
 		}
 		if confined(dir, candidate) {

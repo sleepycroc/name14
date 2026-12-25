@@ -163,7 +163,7 @@ func (a *adapter) getThread(ctx context.Context, params getParams) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	messages, err := a.mapper.Messages(ctx, params.Space, read.Messages)
+	messages, err := a.mapper.Messages(ctx, params.Space, read)
 	if err != nil {
 		return nil, err
 	}

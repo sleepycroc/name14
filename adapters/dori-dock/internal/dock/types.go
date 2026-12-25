@@ -29,6 +29,13 @@ type Message struct {
 	LaneKey   *string   `json:"laneKey"`
 	Evidence  []string  `json:"evidence"`
 	Segments  []Segment `json:"segments"`
+	// EvidenceFiles are the files that dori-dock found for entries of Evidence.
+	EvidenceFiles []EvidenceFile `json:"evidenceFiles"`
+}
+
+type EvidenceFile struct {
+	Index int    `json:"index"`
+	Path  string `json:"path"`
 }
 
 type SegmentType string
@@ -54,6 +61,8 @@ type History struct {
 	HasMore  bool      `json:"hasMore"`
 	// NextBefore is the cursor of the page before this one, or nil when HasMore is false.
 	NextBefore *string `json:"nextBefore"`
+	// WorkingDirectory is what the profile's relative evidence is relative to.
+	WorkingDirectory string `json:"workingDirectory"`
 }
 
 // Page selects messages of a thread: the latest ones, or those just before the message Before.
