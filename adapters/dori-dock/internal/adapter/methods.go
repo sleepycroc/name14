@@ -1,0 +1,190 @@
+package adapter
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/sleepycroc/name14/adapters/dori-dock/internal/chat"
+	"github.com/sleepycroc/name14/adapters/dori-dock/internal/dock"
+	"github.com/sleepycroc/name14/adapters/dori-dock/internal/stdio"
+)
+
+var uuid = regexp.MustCompile(`^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+type listParams struct {
+	Space  string `json:"space"`
+	Query  string `json:"query"`
+	Status string `json:"status"`
+}
+
+type getParams struct {
+	Space  string `json:"space"`
+	Thread string `json:"thread"`
+	Limit  *int   `json:"limit"`
+}
+
+type sendParams struct {
+	Space           string    `json:"space"`
+	Thread          *string   `json:"thread"`
+	Text            string    `json:"text"`
+	Source          string    `json:"source"`
+	AttachmentPaths *[]string `json:"attachmentPaths"`
+	IdempotencyKey  string    `json:"idempotencyKey"`
+}
+
+type markSeenParams struct {
+	Space  string `json:"space"`
+	Thread string `json:"thread"`
+}
+
+type spacesResult struct {
+	Spaces []chat.Space `json:"spaces"`
+}
+
+type threadsResult struct {
+	Threads []chat.Thread `json:"threads"`
+}
+
+type historyResult struct {
+	Thread   chat.Thread    `json:"thread"`
+	Messages []chat.Message `json:"messages"`
+}
+
+type sentResult struct {
+	ThreadID  string `json:"threadId"`
+	MessageID string `json:"messageId"`
+	Status    string `json:"status"`
+}
+
+func (a *adapter) handle(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	result, err := a.dispatch(ctx, method, params)
+	var reported *dock.Error
+	if errors.As(err, &reported) {
+		return nil, &stdio.Error{Code: wireCode(reported.Code), Message: err.Error()}
+	}
+	return result, err
+}
+
+func wireCode(code dock.ErrorCode) stdio.Code {
+	switch code {
+	case dock.CodeUsage:
+		return stdio.BadRequest
+	case dock.CodeNotFound:
+		return stdio.NotFound
+	case dock.CodeDelivery, dock.CodeInternal:
+		return stdio.AppError
+	default:
+		return stdio.AppError
+	}
+}
+
+func (a *adapter) dispatch(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	switch method {
+	case "spaces.list":
+		return a.listSpaces(ctx)
+	case "threads.list":
+		return withParams(ctx, params, a.listThreads)
+	case "threads.get":
+		return withParams(ctx, params, a.getThread)
+	case "threads.send":
+		return withParams(ctx, params, a.send)
+	case "threads.markSeen":
+		return withParams(ctx, params, a.markSeen)
+	default:
+		return nil, badRequest("unknown method " + method)
+	}
+}
+
+func withParams[P any](ctx context.Context, raw json.RawMessage, call func(context.Context, P) (any, error)) (any, error) {
+	var params P
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return nil, badRequest("invalid params: " + err.Error())
+	}
+	return call(ctx, params)
+}
+
+func badRequest(message string) error {
+	return &stdio.Error{Code: stdio.BadRequest, Message: message}
+}
+
+func (a *adapter) listSpaces(ctx context.Context) (any, error) {
+	profiles, err := a.client.Profiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	spaces := make([]chat.Space, 0, len(profiles))
+	for _, profile := range profiles {
+		spaces = append(spaces, chat.Space(profile))
+	}
+	return spacesResult{spaces}, nil
+}
+
+func (a *adapter) listThreads(ctx context.Context, params listParams) (any, error) {
+	if params.Space == "" {
+		return nil, badRequest("space is required")
+	}
+	a.watches.noticed(params.Space)
+	threads, err := a.client.Threads(ctx, params.Space, params.Query, params.Status)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]chat.Thread, 0, len(threads))
+	for _, thread := range threads {
+		out = append(out, chat.NewThread(thread))
+	}
+	return threadsResult{out}, nil
+}
+
+func (a *adapter) getThread(ctx context.Context, params getParams) (any, error) {
+	if params.Space == "" || params.Thread == "" {
+		return nil, badRequest("space and thread are required")
+	}
+	history, err := a.client.Messages(ctx, params.Space, params.Thread, params.Limit)
+	if err != nil {
+		return nil, err
+	}
+	messages, err := a.mapper.Messages(ctx, params.Space, history.Messages)
+	if err != nil {
+		return nil, err
+	}
+	return historyResult{chat.NewThread(history.Thread), messages}, nil
+}
+
+func (a *adapter) send(ctx context.Context, params sendParams) (any, error) {
+	key := strings.ToLower(params.IdempotencyKey)
+	switch {
+	case params.Space == "":
+		return nil, badRequest("space is required")
+	case params.Thread != nil && *params.Thread == "":
+		return nil, badRequest("thread must not be empty")
+	case !uuid.MatchString(key):
+		return nil, badRequest("idempotencyKey must be a UUID")
+	// Without this check, a daemon that forwards `attachments` unchanged would lose the files silently.
+	case params.AttachmentPaths == nil:
+		return nil, badRequest("attachmentPaths is required")
+	}
+	for _, path := range *params.AttachmentPaths {
+		if !filepath.IsAbs(path) {
+			return nil, badRequest("attachmentPaths must be absolute")
+		}
+	}
+	sent, err := a.client.Send(ctx, params.Space, dock.Outgoing{
+		Thread: params.Thread, Text: params.Text, Source: params.Source,
+		Files: *params.AttachmentPaths, MessageID: key,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return sentResult(sent), nil
+}
+
+func (a *adapter) markSeen(ctx context.Context, params markSeenParams) (any, error) {
+	if params.Space == "" || params.Thread == "" {
+		return nil, badRequest("space and thread are required")
+	}
+	return struct{}{}, a.client.MarkSeen(ctx, params.Space, params.Thread)
+}
