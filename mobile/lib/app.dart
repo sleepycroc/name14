@@ -1,9 +1,13 @@
+// allow: SIZE_OK — root widget owning theme, routes and which thread is open
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'core/api_client.dart';
 import 'core/demo_mode.dart';
 import 'features/devices/devices_screen.dart';
 import 'features/pairing/pairing_screen.dart';
+import 'features/push/push_controller.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/threads/threads_screen.dart';
 import 'features/voice/voice_thread_session_screen.dart';
@@ -12,10 +16,12 @@ class Name14App extends StatefulWidget {
   const Name14App({
     super.key,
     required this.apiClient,
+    this.pushController,
     this.initialRouteOverride,
   });
 
   final BridgeApiClient apiClient;
+  final PushNotificationController? pushController;
   final String? initialRouteOverride;
 
   static const String routeHome = '/';
@@ -33,6 +39,7 @@ class Name14App extends StatefulWidget {
 class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   late BridgeConnectionPhase _lastPhase;
+  (String space, String threadId)? _openThread;
 
   @override
   void initState() {
@@ -40,6 +47,8 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _lastPhase = widget.apiClient.phase;
     widget.apiClient.addListener(_handleClientChange);
+    widget.pushController?.addListener(_openTappedThread);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openTappedThread());
   }
 
   @override
@@ -50,12 +59,17 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
       _lastPhase = widget.apiClient.phase;
       widget.apiClient.addListener(_handleClientChange);
     }
+    if (!identical(oldWidget.pushController, widget.pushController)) {
+      oldWidget.pushController?.removeListener(_openTappedThread);
+      widget.pushController?.addListener(_openTappedThread);
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.apiClient.removeListener(_handleClientChange);
+    widget.pushController?.removeListener(_openTappedThread);
     super.dispose();
   }
 
@@ -63,6 +77,7 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       widget.apiClient.onAppResumed();
+      unawaited(widget.pushController?.sync());
     }
   }
 
@@ -71,6 +86,51 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
     if (_lastPhase != currentPhase) {
       _lastPhase = currentPhase;
       _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+      _openTappedThread();
+    }
+  }
+
+  /// Opens the thread of a tapped notification. Until the app is paired and on
+  /// screen the controller keeps it, and the next change tries again.
+  void _openTappedThread() {
+    final navigator = _navigatorKey.currentState;
+    if (!mounted ||
+        navigator == null ||
+        widget.apiClient.phase != BridgeConnectionPhase.paired) {
+      return;
+    }
+    final route = widget.pushController?.takePendingRoute();
+    if (route == null || _openThread == (route.space, route.threadId)) {
+      return;
+    }
+    navigator.popUntil((route) => route.isFirst);
+    unawaited(
+      _pushThread(navigator, space: route.space, threadId: route.threadId),
+    );
+  }
+
+  Future<void> _pushThread(
+    NavigatorState navigator, {
+    required String space,
+    String? spaceName,
+    String? threadId,
+    String? initialTitle,
+  }) async {
+    final thread = threadId == null ? null : (space, threadId);
+    _openThread = thread;
+    await navigator.push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => VoiceThreadSessionScreen(
+          apiClient: widget.apiClient,
+          space: space,
+          spaceName: spaceName,
+          threadId: threadId,
+          initialTitle: initialTitle,
+        ),
+      ),
+    );
+    if (_openThread == thread) {
+      _openThread = null;
     }
   }
 
@@ -126,16 +186,12 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
     String? threadId,
     String? initialTitle,
   }) {
-    return Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => VoiceThreadSessionScreen(
-          apiClient: widget.apiClient,
-          space: space,
-          spaceName: spaceName,
-          threadId: threadId,
-          initialTitle: initialTitle,
-        ),
-      ),
+    return _pushThread(
+      Navigator.of(context),
+      space: space,
+      spaceName: spaceName,
+      threadId: threadId,
+      initialTitle: initialTitle,
     );
   }
 
@@ -184,7 +240,10 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
       return demoScreen;
     }
     if (override == Name14App.routeSettings) {
-      return SettingsScreen(apiClient: widget.apiClient);
+      return SettingsScreen(
+        apiClient: widget.apiClient,
+        pushController: widget.pushController,
+      );
     }
     if (override == Name14App.routeDevices) {
       return DevicesScreen(apiClient: widget.apiClient);
@@ -223,7 +282,10 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
       ),
       Name14App.routeSettings => MaterialPageRoute<void>(
         settings: settings,
-        builder: (_) => SettingsScreen(apiClient: widget.apiClient),
+        builder: (_) => SettingsScreen(
+          apiClient: widget.apiClient,
+          pushController: widget.pushController,
+        ),
       ),
       Name14App.routePairing => MaterialPageRoute<void>(
         settings: settings,

@@ -380,6 +380,16 @@ class DemoBridgeApiClient extends BridgeApiClient {
   }
 
   @override
+  Future<void> registerPushToken({
+    required String provider,
+    required String token,
+  }) async {}
+
+  @override
+  Future<Map<String, dynamic>> fetchPushConfig() async =>
+      const <String, dynamic>{};
+
+  @override
   Future<Uint8List> downloadBlobBytes(String sha256) async => _tinyBluePng;
 
   @override

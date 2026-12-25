@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -8,6 +10,8 @@ import 'core/api_client.dart';
 import 'core/demo_mode.dart';
 import 'core/identity.dart';
 import 'core/settings_store.dart';
+import 'features/push/android_push_background.dart';
+import 'features/push/push_controller.dart';
 
 const String _compileTimeInitialRoute = String.fromEnvironment(
   'NAME14_INITIAL_ROUTE',
@@ -69,13 +73,21 @@ BridgeApiClient _createApiClient(SharedPreferences prefs) {
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isAndroid) {
+    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+  }
   final prefs = await SharedPreferences.getInstance();
   final apiClient = _createApiClient(prefs);
   await apiClient.initialize();
 
+  final pushController = PushNotificationController(apiClient: apiClient);
+  // Talks to the Mac, so the first frame must not wait for it.
+  unawaited(pushController.initialize());
+
   runApp(
     Name14App(
       apiClient: apiClient,
+      pushController: pushController,
       initialRouteOverride: _resolveInitialRouteOverride(args),
     ),
   );

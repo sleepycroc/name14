@@ -35,6 +35,9 @@ class AppSettingsStore {
       'name14.settings.auto_send_on_speech_pause';
   static const String lastEventSeqPrefix = 'name14.events.last_seq.';
   static const String selectedSpaceKey = 'name14.chat.selected_space';
+  static const String androidPushConfigKey = 'name14.push.android_config';
+  static const String registeredPushTokenPrefix =
+      'name14.push.registered_token.';
   static const _unpairedKey = 'name14.unpaired';
 
   final SharedPreferences _prefs;
@@ -85,5 +88,42 @@ class AppSettingsStore {
 
   Future<void> saveSelectedSpace(String spaceId) async {
     await _prefs.setString(selectedSpaceKey, spaceId);
+  }
+
+  String? loadPersistedAndroidPushConfig() =>
+      _prefs.getString(androidPushConfigKey);
+
+  Future<void> savePersistedAndroidPushConfig(String encodedConfig) async {
+    await _prefs.setString(androidPushConfigKey, encodedConfig);
+  }
+
+  Future<void> clearPersistedAndroidPushConfig() async {
+    await _prefs.remove(androidPushConfigKey);
+  }
+
+  String? loadRegisteredPushToken({
+    required String deviceId,
+    required String provider,
+  }) {
+    return _prefs.getString('$registeredPushTokenPrefix$deviceId.$provider');
+  }
+
+  Future<void> saveRegisteredPushToken({
+    required String deviceId,
+    required String provider,
+    required String token,
+  }) async {
+    await _prefs.setString(
+      '$registeredPushTokenPrefix$deviceId.$provider',
+      token,
+    );
+  }
+
+  Future<void> clearPushState(String deviceId) async {
+    await _prefs.remove(androidPushConfigKey);
+    if (deviceId.isNotEmpty) {
+      await _prefs.remove('$registeredPushTokenPrefix$deviceId.apns');
+      await _prefs.remove('$registeredPushTokenPrefix$deviceId.fcm');
+    }
   }
 }
