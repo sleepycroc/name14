@@ -157,6 +157,33 @@ func TestSendUsesReceiptAndRestoresMissingFileAfterText(t *testing.T) {
 	}
 }
 
+func TestSentNamesBelongToTheMessage(t *testing.T) {
+	f := setup(t)
+	store := f.cfg.Store
+	b, err := store.Put(strings.NewReader("uploaded"), "20.png", "image/png")
+	check(t, err)
+	check(t, store.MapMessageFile("dori-dock", "t", "T", "older", 0, b.SHA256, "20.png"))
+	// A refresh can see the message, under its outbox name, before the send returns.
+	check(t, store.MapMessageFile("dori-dock", "t", "T", "receipt", 0, b.SHA256, "0-file.txt"))
+	send := func(names string, status int) {
+		t.Helper()
+		f.call(t.Context(), `{"method":"threads.send","params":{"space":"t","text":"hi","source":"text","idempotencyKey":"7d1f0c3e-52a4-4b8e-9c61-0a2f5e8b7d34","attachments":["`+b.SHA256+`"],"attachmentNames":`+names+`}}`, status)
+	}
+	for _, invalid := range []string{`[]`, `["a","b"]`, `[""]`, `["a/b"]`, `["a\\b"]`, `["a\u0000"]`} {
+		send(invalid, 400)
+	}
+
+	send(`["file.txt"]`, 200) // The fake adapter requires this name in the outbox.
+
+	for message, want := range map[string]string{"older": "20.png", "receipt": "file.txt"} {
+		files, err := store.MessageFiles("dori-dock", "t", "T", message)
+		check(t, err)
+		if len(files) != 1 || files[0].Blob.Name != want {
+			t.Errorf("%s: %+v, want %s", message, files, want)
+		}
+	}
+}
+
 func TestReadyAndLiveFinishShareDurableWatermark(t *testing.T) {
 	f := setup(t)
 	if len(f.alerts) != 0 {

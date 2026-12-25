@@ -103,7 +103,7 @@ func importAttachment(store *blobs.Store, dir, rel string) (blobs.Blob, error) {
 		return blobs.Blob{}, err
 	}
 	defer file.Close()
-	return store.Put(file, filepath.Base(rel), mime.TypeByExtension(filepath.Ext(rel)))
+	return store.Put(file, blobs.CleanName(filepath.Base(rel)), mime.TypeByExtension(filepath.Ext(rel)))
 }
 
 type reportedMessage struct {

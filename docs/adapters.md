@@ -121,8 +121,8 @@ Each side numbers its own requests, and answers may arrive in any order.
 A line with `method` is a request, a line with `event` is an event, and anything else is an answer.
 
 On HTTP, upload files with `PUT /v1/blobs` and pass their SHA-256 hashes in `threads.send`'s
-`attachments` array. On stdio, the daemon replaces that array with `attachmentPaths`, absolute
-paths to copies in its outbox. The daemon remembers the message-to-blob mapping so a later
+`attachments` array, with their names in `attachmentNames`. On stdio, the daemon replaces both with
+`attachmentPaths`, absolute paths to copies in its outbox. The daemon remembers the message-to-blob mapping so a later
 `threads.get` can still return a file after the original moves. Download it with `GET /v1/blobs/{sha256}`.
 The stdio `threads.list` request also accepts `status` (`working`, `waiting` or `done`).
 

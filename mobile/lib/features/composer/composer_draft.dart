@@ -101,7 +101,7 @@ class ComposerDraftController {
       thread: thread,
       text: _text.trim(),
       source: _source,
-      attachments: _attachments.map((b) => b.sha256).toList(),
+      attachments: List<BlobMetadata>.of(_attachments),
       idempotencyKey: _idempotencyKey,
     )..addListener(() => onSendStateChanged?.call());
     _pendingSend = pending;

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/api_client.dart';
 import '../../core/chat_models.dart';
+import '../../core/pairing_state.dart';
 
 /// One logical message delivery. A connection failure keeps it waiting and
 /// each sign that the Mac is reachable again resends it at most once, with an
@@ -28,14 +29,16 @@ class PendingSend extends ChangeNotifier {
     required String text,
     required String source,
     required String idempotencyKey,
-    List<String> attachments = const <String>[],
+    List<BlobMetadata> attachments = const <BlobMetadata>[],
   }) {
     final params = <String, dynamic>{
       'space': space,
       'thread': ?thread,
       'text': text,
       'source': source,
-      'attachments': attachments,
+      'attachments': <String>[for (final blob in attachments) blob.sha256],
+      if (attachments.isNotEmpty)
+        'attachmentNames': <String>[for (final blob in attachments) blob.name],
       'idempotencyKey': idempotencyKey,
     };
     return PendingSend(

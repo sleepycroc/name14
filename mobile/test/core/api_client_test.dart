@@ -650,6 +650,8 @@ void main() {
     final cachedFile = await client.downloadBlobToCache(uploaded);
     expect(await cachedFile.exists(), isTrue);
     expect(await cachedFile.readAsBytes(), <int>[1, 2, 3, 4, 5]);
+    // The platform viewer shows the name of the file it opens as its title.
+    expect(cachedFile.uri.pathSegments.last, '메모.txt');
 
     await client.registerPushToken(provider: 'apns', token: 'apns_tok');
     expect(daemon.lastPushTokenBody, <String, dynamic>{

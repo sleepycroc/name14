@@ -44,6 +44,21 @@ func TestUploadThenDownload(t *testing.T) {
 	}
 }
 
+func TestUploadReturnsTheSentNameOfStoredContent(t *testing.T) {
+	server, _ := serve(t)
+	for sent, name := range map[string]string{"20.png": "20.png", "%EC%82%AC%EC%A7%84_1.png": "사진_1.png"} {
+		status, _, body := send(t, server, http.MethodPut, "/v1/blobs", strings.NewReader("same"), http.Header{
+			"Authorization":     {validToken},
+			"Content-Type":      {"image/png"},
+			"X-Name14-Filename": {sent},
+		})
+		want := `{"sha256":"` + hashOf("same") + `","size":4,"name":"` + name + `","mime":"image/png"}`
+		if status != http.StatusOK || strings.TrimSpace(body) != want {
+			t.Errorf("upload = %d %s, want 200 %s", status, body, want)
+		}
+	}
+}
+
 func TestRequestsFailWithContractErrors(t *testing.T) {
 	server, store := serve(t)
 	stored := mustPut(t, store, "secret", "secret.txt")
@@ -67,6 +82,10 @@ func TestRequestsFailWithContractErrors(t *testing.T) {
 		{"missing name", http.MethodPut, "/v1/blobs", strings.NewReader("x"), authorized, 400, "bad_request"},
 		{"malformed name", http.MethodPut, "/v1/blobs", strings.NewReader("x"), named("%zz"), 400, "bad_request"},
 		{"name with a path", http.MethodPut, "/v1/blobs", strings.NewReader("x"), named("..%2Fevil"), 400, "bad_request"},
+		{"name with a backslash", http.MethodPut, "/v1/blobs", strings.NewReader("x"), named("album%5Cphoto.png"), 400, "bad_request"},
+		{"name with NUL", http.MethodPut, "/v1/blobs", strings.NewReader("x"), named("a%00.png"), 400, "bad_request"},
+		{"name with a line break", http.MethodPut, "/v1/blobs", strings.NewReader("x"), named("a%0A.png"), 400, "bad_request"},
+		{"name with a C1 control", http.MethodPut, "/v1/blobs", strings.NewReader("x"), named("a%C2%85.png"), 400, "bad_request"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

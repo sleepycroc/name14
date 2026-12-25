@@ -88,6 +88,9 @@ The envelope is `{seq, type, app, space, payload}`.
 - Mac file paths never appear: files are blobs, and a missing file keeps only its name.
 - `threads.send` needs non-blank `text` or at least one attachment (the SHA-256 of an uploaded blob).
   Omitting `thread` starts a new one. Repeating an `idempotencyKey` never sends twice.
+- `attachmentNames` gives each attachment its name in that message, in the order of `attachments`.
+  Without it, a file keeps the name it was first stored under.
+- File names, also in `X-Name14-Filename`, must not contain `/`, `\` or control characters.
 
 ## Push notifications
 

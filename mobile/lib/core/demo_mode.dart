@@ -395,8 +395,9 @@ class DemoBridgeApiClient extends BridgeApiClient {
   @override
   Future<File> downloadBlobToCache(BlobMetadata blob) async {
     final file = File(
-      '${Directory.systemTemp.path}/name14_demo_${blob.sha256}_${blob.name}',
+      '${Directory.systemTemp.path}/name14_demo_${blob.sha256}/${blob.name}',
     );
+    await file.parent.create(recursive: true);
     await file.writeAsBytes(_tinyBluePng, flush: true);
     return file;
   }

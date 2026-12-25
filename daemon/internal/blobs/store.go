@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -23,8 +24,8 @@ const defaultMIME = "application/octet-stream"
 var (
 	ErrTooLarge = errors.New("blobs: file exceeds the size limit")
 	ErrNotFound = errors.New("blobs: unknown file")
-	// ErrInvalidName rejects names that are not a single path element,
-	// because callers write blobs back to disk under their name.
+	// ErrInvalidName rejects names that are not a single path element on every platform
+	// or contain control characters, because callers write blobs back to disk under their name.
 	ErrInvalidName = errors.New("blobs: invalid file name")
 )
 
@@ -45,7 +46,19 @@ CREATE TABLE IF NOT EXISTS message_files (
 	sha256     TEXT NOT NULL REFERENCES blobs (sha256),
 	name       TEXT NOT NULL,
 	PRIMARY KEY (app, space, thread, message_id, position)
-);`
+);
+CREATE TABLE IF NOT EXISTS outbox_files (
+	app        TEXT NOT NULL,
+	space      TEXT NOT NULL,
+	send_key   TEXT NOT NULL,
+	position   INTEGER NOT NULL,
+	sha256     TEXT NOT NULL REFERENCES blobs (sha256),
+	name       TEXT NOT NULL,
+	thread     TEXT, -- NULL, like message_id, until the send returns
+	message_id TEXT,
+	PRIMARY KEY (app, space, send_key, position)
+);
+CREATE INDEX IF NOT EXISTS outbox_files_message ON outbox_files (app, space, thread, message_id);`
 
 // Blob describes a stored file. Its JSON form is the wire contract's blob.
 type Blob struct {
@@ -70,11 +83,14 @@ func Open(db *sql.DB, dir string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("create blob tables: %w", err)
 	}
+	if err := canonicalizeOutbox(db); err != nil {
+		return nil, fmt.Errorf("migrate outbox files: %w", err)
+	}
 	return &Store{db: db, root: root}, nil
 }
 
-// Put stores everything r yields. Content that is already stored keeps its first name and type,
-// and the returned Blob carries those.
+// Put stores everything r yields. Content that is already stored keeps its first type. The returned Blob
+// carries the given name: names belong to uploads and messages, not to content.
 func (s *Store) Put(r io.Reader, name, mimeType string) (Blob, error) {
 	if err := validateName(name); err != nil {
 		return Blob{}, err
@@ -93,7 +109,9 @@ func (s *Store) Put(r io.Reader, name, mimeType string) (Blob, error) {
 	if err != nil {
 		return Blob{}, fmt.Errorf("record blob %s: %w", sum, err)
 	}
-	return s.lookup(sum)
+	blob, err := s.lookup(sum)
+	blob.Name = name
+	return blob, err
 }
 
 // ImportPath copies a regular file from this Mac into the store.
@@ -111,7 +129,7 @@ func (s *Store) ImportPath(path string) (Blob, error) {
 		return Blob{}, fmt.Errorf("import file: %w", err)
 	}
 	defer file.Close()
-	return s.Put(file, filepath.Base(path), mime.TypeByExtension(filepath.Ext(path)))
+	return s.Put(file, CleanName(filepath.Base(path)), mime.TypeByExtension(filepath.Ext(path)))
 }
 
 // Get returns a blob and its open file, which the caller closes.
@@ -201,8 +219,25 @@ func syncDir(path string) error {
 	return nil
 }
 
+func forbidden(r rune) bool { return r == '/' || r == '\\' || unicode.IsControl(r) }
+
+// CleanName replaces what a name cannot contain, for files whose name on this Mac has it.
+func CleanName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if forbidden(r) {
+			return '_'
+		}
+		return r
+	}, name)
+}
+
+// ValidName reports whether name can be stored.
+func ValidName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsFunc(name, forbidden) && utf8.ValidString(name)
+}
+
 func validateName(name string) error {
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") || !utf8.ValidString(name) {
+	if !ValidName(name) {
 		return fmt.Errorf("%w: %q", ErrInvalidName, name)
 	}
 	return nil
