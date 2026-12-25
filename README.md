@@ -164,7 +164,7 @@ and every request is checked against the device registry. See [docs/security.md]
 | `adapters/dori-dock/` | Go module with the adapter that connects dori-dock |
 | `mobile/` | Flutter app for iOS and Android |
 | `proto/` | [Wire contract](proto/README.md): JSON Schemas and sample messages |
-| `scripts/` | Build script |
+| `scripts/` | Build script and the [simulator QA harness](scripts/qa/README.md) |
 | `docs/` | [Security](docs/security.md), [adapters](docs/adapters.md), [owner steps](docs/owner-steps.md), [git conventions](docs/contributing/git/) |
 
 ## Development
