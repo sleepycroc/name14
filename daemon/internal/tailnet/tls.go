@@ -32,6 +32,9 @@ func Identity(home string, hosts []string, dns string) (tls.Certificate, string,
 	if err != nil {
 		return tls.Certificate{}, "", err
 	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return tls.Certificate{}, "", err
+	}
 	cert, err := tls.X509KeyPair(data, data)
 	if err != nil {
 		return tls.Certificate{}, "", err

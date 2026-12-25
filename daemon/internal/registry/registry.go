@@ -60,7 +60,22 @@ func Open(ctx context.Context, home string, c clock.Clock) (*Registry, error) {
 	if err = os.Chmod(path, 0o700); err != nil {
 		return nil, err
 	}
-	u := url.URL{Scheme: "file", Path: filepath.Join(path, "registry.db"), RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"}
+	// SQLite derives new WAL and shared-memory modes from the database.
+	// Secure it before the first connection, including upgrades from older homes.
+	database := filepath.Join(path, "registry.db")
+	file, err := os.OpenFile(database, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := errors.Join(file.Chmod(0o600), file.Close()); err != nil {
+		return nil, err
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Chmod(database+suffix, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	u := url.URL{Scheme: "file", Path: database, RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, err
