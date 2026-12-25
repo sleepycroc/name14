@@ -172,7 +172,11 @@ func (a *adapter) restore(ref threadRef, m object) error {
 		return err
 	}
 	saved = saved[n:]
-	segments, err := align(parts, saved, string(m["role"]) == `"owner"`)
+	var outbox outboxNames
+	if string(m["role"]) == `"owner"` { // Only the owner's files go through the outbox.
+		outbox = newOutboxNames(filepath.Join(a.cfg.Home, "outbox"), saved)
+	}
+	segments, err := align(parts, saved, outbox)
 	if err != nil {
 		return err
 	}

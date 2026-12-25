@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,66 +17,131 @@ import (
 	"github.com/sleepycroc/name14/daemon/internal/blobs"
 )
 
-// The caption names the file, and both copies have one name and content, so only positions tell them apart.
-func TestRealDoriDockEqualAttachmentsSurviveMoves(t *testing.T) {
+// segmentsOf returns the texts of the only message of a role, and its files as [name sha256].
+func segmentsOf(t *testing.T, p pairedHistory, thread, role string) []string {
+	t.Helper()
+	w := p.request("POST", chatRoute, fmt.Sprintf(`{"method":"threads.get","params":{"space":"t","thread":%q}}`, thread))
+	if w.Code != http.StatusOK {
+		t.Fatalf("get: %d %s", w.Code, w.Body)
+	}
+	var history struct {
+		Messages []struct {
+			Role     string
+			Segments []struct {
+				Type, Text, Name string
+				Blob             blobs.Blob
+			}
+		}
+	}
+	check(t, json.Unmarshal(w.Body.Bytes(), &history))
+	var got []string
+	for _, m := range history.Messages {
+		if m.Role != role {
+			continue
+		}
+		for _, s := range m.Segments {
+			switch s.Type {
+			case "text":
+				got = append(got, s.Text)
+			case "file":
+				got = append(got, fmt.Sprintf("[%s %s]", s.Blob.Name, s.Blob.SHA256))
+			default:
+				got = append(got, fmt.Sprintf("%s %s", s.Type, s.Name))
+			}
+		}
+	}
+	return got
+}
+
+func checkSegments(t *testing.T, when string, got, want []string) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Fatalf("%s: got %q, want %q", when, got, want)
+	}
+}
+
+// Both files have one name, which the caption has too, so only positions tell them apart.
+func TestRealDoriDockSentFilesWithOneNameSurviveMoves(t *testing.T) {
 	if os.Getenv("DORI_DOCK_BIN") == "" {
 		t.Skip("DORI_DOCK_BIN is not set")
 	}
-	for payload, names := range map[string]string{"legacy": "", "named": `,"attachmentNames":["report.png","report.png"]`} {
-		for moved, path := range map[string]string{"first copy": "*/0-report.png", "second copy": "*/1-report.png", "directory": ""} {
-			t.Run(payload+" "+moved, func(t *testing.T) {
-				ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-				defer cancel()
-				home := t.TempDir()
-				dock := dockSettings(t, home)
-				p := mountHistory(t, ctx, home)
-				upload := httptest.NewRequestWithContext(ctx, "PUT", "/v1/blobs", strings.NewReader("pixels"))
-				upload.Header.Set("Authorization", p.token)
-				upload.Header.Set("Content-Type", "image/png")
-				upload.Header.Set("X-Name14-Filename", "report.png")
-				w := httptest.NewRecorder()
-				p.s.ServeHTTP(w, upload)
-				var blob blobs.Blob
-				check(t, json.Unmarshal(w.Body.Bytes(), &blob))
-				call := func(body string) []byte {
-					t.Helper()
-					w := p.request("POST", "apps/dori-dock/call", body)
-					if w.Code != 200 {
-						t.Fatalf("%s: %d %s", body, w.Code, w.Body)
+	for content, second := range map[string]string{"identical": "pixels", "different": "other pixels"} {
+		for payload, names := range map[string]string{"legacy": "", "named": `,"attachmentNames":["report.png","report.png"]`} {
+			for moved, path := range map[string]string{"first": "*/0-report.png", "second": "*/1-report.png", "directory": ""} {
+				t.Run(content+" "+payload+" "+moved, func(t *testing.T) {
+					ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+					defer cancel()
+					home := t.TempDir()
+					dock := dockSettings(t, home)
+					p := mountHistory(t, ctx, home)
+					upload := func(data string) string {
+						r := httptest.NewRequestWithContext(ctx, "PUT", "/v1/blobs", strings.NewReader(data))
+						r.Header.Set("Authorization", p.token)
+						r.Header.Set("Content-Type", "image/png")
+						r.Header.Set("X-Name14-Filename", "report.png")
+						w := httptest.NewRecorder()
+						p.s.ServeHTTP(w, r)
+						var blob blobs.Blob
+						check(t, json.Unmarshal(w.Body.Bytes(), &blob))
+						return blob.SHA256
 					}
-					return w.Body.Bytes()
-				}
-				var sent struct{ ThreadID string }
-				check(t, json.Unmarshal(call(fmt.Sprintf(`{"method":"threads.send","params":{"space":"t","text":"report.png: ","source":"text","attachments":[%q,%q]%s,"idempotencyKey":"7d1f0c3e-52a4-4b8e-9c61-0a2f5e8b7d34"}}`, blob.SHA256, blob.SHA256, names)), &sent))
-				file := fields{"type": "file", "blob": fields{"sha256": blob.SHA256, "size": 6.0, "name": "report.png", "mime": "image/png"}}
-				text := func(s string) fields { return fields{"type": "text", "text": s} }
-				want := []fields{text("report.png:\n"), file, text("\n"), file}
-				verify := func(when string) {
-					t.Helper()
-					var got struct{ Messages []struct{ Segments []fields } }
-					raw := call(fmt.Sprintf(`{"method":"threads.get","params":{"space":"t","thread":%q}}`, sent.ThreadID))
-					// Decoded through any, nested objects of got and want have one type.
-					expected, err := json.Marshal(fields{"messages": []fields{{"segments": want}}})
-					check(t, err)
-					check(t, json.Unmarshal(raw, &got))
-					var wanted struct{ Messages []struct{ Segments []fields } }
-					check(t, json.Unmarshal(expected, &wanted))
-					if !reflect.DeepEqual(got, wanted) {
-						t.Fatalf("%s: got %v, want %v", when, got, wanted)
+					a, b := upload("pixels"), upload(second)
+					w := p.request("POST", chatRoute, fmt.Sprintf(`{"method":"threads.send","params":{"space":"t","text":"report.png: ","source":"text","attachments":[%q,%q]%s,"idempotencyKey":%q}}`, a, b, names, sharingID))
+					if w.Code != http.StatusOK {
+						t.Fatalf("send: %d %s", w.Code, w.Body)
 					}
-				}
-				verify("before the move")
-				source := filepath.Join(dock, "t", "attachments")
-				if path != "" {
-					copies, err := filepath.Glob(filepath.Join(source, path))
-					check(t, err)
-					if len(copies) != 1 {
-						t.Fatalf("copies: %v", copies)
+					want := []string{"report.png:\n", "[report.png " + a + "]", "\n", "[report.png " + b + "]"}
+					checkSegments(t, "before the move", segmentsOf(t, p, sharingID, "owner"), want)
+
+					source := filepath.Join(dock, "t", "attachments")
+					if path != "" {
+						copies, err := filepath.Glob(filepath.Join(source, path))
+						check(t, err)
+						if len(copies) != 1 {
+							t.Fatalf("copies: %v", copies)
+						}
+						source = copies[0]
 					}
-					source = copies[0]
+					check(t, os.Rename(source, filepath.Join(t.TempDir(), "moved")))
+					checkSegments(t, "after the move", segmentsOf(t, p, sharingID, "owner"), want)
+				})
+			}
+		}
+	}
+}
+
+// dori-dock reports a file that is gone from a reply as text, which stays as Dori wrote it.
+func TestRealDoriDockRepliedFilesWithOneNameSurviveMoves(t *testing.T) {
+	for content, second := range map[string]string{"identical": "", "different": "other content"} {
+		for moved, texts := range map[string][2]string{
+			"a": {"Appendix: report.pdf\n", ""},
+			"b": {"Appendix: ", "\nreport.pdf"},
+			"":  {"Appendix: report.pdf\nreport.pdf", ""},
+		} {
+			t.Run(content+" /"+moved, func(t *testing.T) {
+				f := newSharingFixture(t, "files/a/report.pdf")
+				f.send(t, "please reply")
+				folder := filepath.Dir(filepath.Dir(f.path))
+				data, err := os.ReadFile(f.path)
+				check(t, err)
+				if second != "" {
+					data = []byte(second)
 				}
-				check(t, os.Rename(source, filepath.Join(t.TempDir(), "moved")))
-				verify("after the move")
+				other := filepath.Join(folder, "b", "report.pdf")
+				check(t, os.Mkdir(filepath.Dir(other), 0700))
+				check(t, os.WriteFile(other, data, 0600))
+				out, err := exec.CommandContext(f.ctx, f.bin, "reply", "--dori", "t", "--thread", sharingID, "--text", "Appendix: "+f.path+"\n"+other).CombinedOutput()
+				if err != nil {
+					t.Fatalf("reply: %v %s", err, out)
+				}
+				before := segmentsOf(t, f.pairedHistory, sharingID, "dori")
+				if len(before) != 4 || before[0] != "Appendix: " || before[2] != "\n" || (before[1] == before[3]) != (second == "") {
+					t.Fatalf("before the move: %q", before)
+				}
+				want := slices.DeleteFunc([]string{texts[0], before[1], texts[1], before[3]}, func(s string) bool { return s == "" })
+
+				check(t, os.Rename(filepath.Join(folder, moved), filepath.Join(t.TempDir(), "moved")))
+				checkSegments(t, "after the move", segmentsOf(t, f.pairedHistory, sharingID, "dori"), want)
 			})
 		}
 	}
