@@ -49,7 +49,7 @@ func run() error {
 	flag.StringVar(&home, "home", home, "private daemon directory")
 	port := flag.Int("port", 7414, "HTTPS port")
 	loop := flag.Bool("dev-loopback-only", false, "listen only on loopback")
-	flag.String("adapters-dir", "", "directory for adapters")
+	dir := flag.String("adapters-dir", "", "adapter manifests (default: <home>/adapters)")
 	dev := os.Getenv("NAME14_DEV") == "1"
 	var offset time.Duration
 	if dev {
@@ -115,6 +115,11 @@ func run() error {
 	host := pairing.Host{Name: name, Fingerprint: fp, Port: *port, Hosts: hosts[: len(hosts)-1 : len(hosts)-1]}
 	manager := auth.New(db, auth.Config{Clock: c, Fingerprint: fp, RetentionOffset: offset})
 	s := server.New(pairing.Service{Host: host, Registry: db, Clock: c}, manager, dev)
+	adapters, err := (bridge{home: home, dir: *dir, dev: dev}).mount(ctx, s)
+	if err != nil {
+		return err
+	}
+	defer adapters.Close()
 	h := &http.Server{Handler: s, BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}}
 	results := make(chan error, len(listeners)+2)
 	for _, l := range listeners {
