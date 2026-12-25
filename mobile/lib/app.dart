@@ -4,6 +4,7 @@ import 'core/api_client.dart';
 import 'features/devices/devices_screen.dart';
 import 'features/pairing/pairing_screen.dart';
 import 'features/settings/settings_screen.dart';
+import 'features/thread/thread_screen.dart';
 import 'features/threads/threads_screen.dart';
 
 class Name14App extends StatefulWidget {
@@ -114,6 +115,26 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _openThreadFromHome(
+    BuildContext context, {
+    required String space,
+    required String spaceName,
+    String? threadId,
+    String? initialTitle,
+  }) {
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ThreadScreen(
+          apiClient: widget.apiClient,
+          space: space,
+          spaceName: spaceName,
+          threadId: threadId,
+          initialTitle: initialTitle,
+        ),
+      ),
+    );
+  }
+
   Widget _buildRootScreen() {
     if (widget.apiClient.cleanupPending) return _storageRetry();
     final override = widget.initialRouteOverride;
@@ -137,6 +158,7 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
       ),
       BridgeConnectionPhase.paired => ThreadsScreen(
         apiClient: widget.apiClient,
+        onOpenThread: _openThreadFromHome,
       ),
     };
   }
