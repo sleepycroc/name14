@@ -15,9 +15,11 @@ import (
 
 func TestVanishedFilesReplaceTheirNamesInText(t *testing.T) {
 	text := func(s string) any { return map[string]string{"type": "text", "text": s} }
+	missing := func(name string) any { return map[string]string{"type": "missing_file", "name": name} }
 	for name, c := range map[string]struct {
 		files  []string // names saved with the message, in order; the content is the position
 		same   bool     // all files have the content of the first
+		role   string
 		report func(files []filePart) []any
 		want   []string // text, or the content and name of a file in brackets
 	}{
@@ -70,9 +72,31 @@ func TestVanishedFilesReplaceTheirNamesInText(t *testing.T) {
 		"beside a missing file": {
 			files: []string{"a.txt", "b.txt"},
 			report: func([]filePart) []any {
-				return []any{text("0-a.txt\n"), map[string]string{"type": "missing_file", "name": "1-b.txt"}}
+				return []any{text("0-a.txt\n"), missing("1-b.txt")}
 			},
 			want: []string{"[0 a.txt]", "\n", "[1 b.txt]"},
+		},
+		"caption beside equal files, one missing": {
+			files: []string{"report.png", "report.png"}, same: true, role: "owner",
+			report: func(files []filePart) []any {
+				return []any{text("report.png:\n"), files[0], text("\n"), missing("1-report.png")}
+			},
+			want: []string{"report.png:\n", "[0 report.png]", "\n", "[0 report.png]"},
+		},
+		"caption line with the name of a vanished file": {
+			files: []string{"report.png", "report.png"}, same: true, role: "owner",
+			report: func([]filePart) []any { return []any{text("report.png\nreport.png\nreport.png")} },
+			want:   []string{"report.png\n", "[0 report.png]", "\n", "[0 report.png]"},
+		},
+		"caption line before files that share its name": {
+			files: []string{"a.txt", "b.txt", "a.txt"}, role: "owner",
+			report: func(files []filePart) []any { return []any{text("a.txt\na.txt\n"), files[1], text("\na.txt")} },
+			want:   []string{"a.txt\n", "[0 a.txt]", "\n", "[1 b.txt]", "\n", "[2 a.txt]"},
+		},
+		"owner's words are not a vanished file": {
+			files: []string{"a.txt", "b.txt"}, role: "owner",
+			report: func(files []filePart) []any { return []any{text("a.txt: old\n"), files[1]} },
+			want:   []string{"a.txt: old\n", "[0 a.txt]", "[1 b.txt]"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -89,7 +113,7 @@ func TestVanishedFilesReplaceTheirNamesInText(t *testing.T) {
 				check(t, f.cfg.Store.MapMessageFile("dori-dock", "t", "history", "m", i, blob.SHA256, blob.Name))
 				files[i] = filePart{"file", blob}
 			}
-			data, err := json.Marshal(map[string]any{"messages": []any{map[string]any{"id": "m", "segments": c.report(files)}}})
+			data, err := json.Marshal(map[string]any{"messages": []any{map[string]any{"id": "m", "role": c.role, "segments": c.report(files)}}})
 			check(t, err)
 			path := filepath.Join(f.cfg.Home, "incoming")
 			check(t, os.WriteFile(path+".tmp", data, 0600))

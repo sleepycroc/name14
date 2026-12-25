@@ -3,8 +3,10 @@ package adapterhost
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -19,111 +21,203 @@ type segment struct {
 		SHA256 string `json:"sha256"`
 		Name   string `json:"name"`
 	} `json:"blob"`
+
+	raw json.RawMessage
+	// position is the file's place among the files of its message.
+	position int
 }
 
 func (s segment) isFile() bool { return s.Type == "file" || s.Type == "missing_file" }
 
-// markVanished puts a missing_file part where the text names a saved file that has no part of its own.
-// dori-dock reports a file that is gone from the Mac as text, so without this the phone would show the
-// name in the text and the restored file next to it.
-func markVanished(parts []json.RawMessage, saved []blobs.MessageFile) ([]json.RawMessage, error) {
-	if len(saved) == 0 {
-		return parts, nil
-	}
+func newSegment(kind, key, value string) (segment, error) {
+	raw, err := json.Marshal(map[string]string{"type": kind, key: value})
+	return segment{Type: kind, Text: value, raw: raw}, err
+}
+
+// align gives every file of a message one segment, in the order of their positions.
+//
+// dori-dock reports most files that are gone from the Mac as missing, but some only as the text that was
+// their path. Such a file gets a missing_file segment in place of that text, or, when the text is not
+// certain to be one, beside the segments around it. saved is ordered by position.
+func align(parts []json.RawMessage, saved []blobs.MessageFile, owner bool) ([]segment, error) {
 	segments := make([]segment, len(parts))
+	files := 0
 	for i, raw := range parts {
 		if err := json.Unmarshal(raw, &segments[i]); err != nil {
 			return nil, err
 		}
+		segments[i].raw = raw
+		if segments[i].isFile() {
+			files++
+		}
 	}
-	known := map[string]bool{}
-	for _, file := range saved {
-		known[file.Blob.SHA256] = true
+	total := files
+	if len(saved) > 0 {
+		total = max(total, saved[len(saved)-1].Position+1)
 	}
-	// Files keep their order, so each one is looked for after the one before it.
+	vanished := total - files
 	next := 0
-	for i, file := range saved {
-		// A file sent from a phone has its outbox name on the Mac.
-		names := []string{outboxName(file.Position, file.Blob.Name), file.Blob.Name}
-		// Names repeat, so content decides which file a part is, unless the file changed since it was saved.
-		reports := func(s segment) bool {
-			named := slices.Contains(names, norm.NFC.String(s.Name+s.Blob.Name))
-			return s.Type == "missing_file" && named ||
-				s.Type == "file" && (s.Blob.SHA256 == file.Blob.SHA256 || named && !known[s.Blob.SHA256])
+	for position := range total {
+		reported := slices.IndexFunc(segments[next:], segment.isFile)
+		end := len(segments)
+		if reported >= 0 {
+			end = next + reported
 		}
-		rest := segments[next:]
-		reported := slices.IndexFunc(rest, reports)
-		at, before, after := -1, "", ""
-		// Equal files are interchangeable: with fewer parts than files, an earlier mention is one of them.
-		if count(rest, reports) < count(saved[i:], func(f blobs.MessageFile) bool { return f.Blob.SHA256 == file.Blob.SHA256 }) {
-			at, before, after = findMention(rest, names)
+		for len(saved) > 0 && saved[0].Position < position {
+			saved = saved[1:]
 		}
-		if reported >= 0 && (at < 0 || reported < at) {
-			next += reported + 1
+		if reported >= 0 && (vanished == 0 || !isVanished(position, saved, segments[next:end], segments[end])) {
+			segments[end].position = position
+			next = end + 1
 			continue
 		}
-		if at < 0 {
-			continue
+		vanished--
+		if len(saved) == 0 || saved[0].Position != position {
+			continue // Neither dori-dock nor the store knows this file any more.
 		}
-		at += next
-		split := []segment{{Type: "missing_file", Name: file.Blob.Name}}
-		if before != "" {
-			split = slices.Insert(split, 0, segment{Type: "text", Text: before})
+		file, err := newSegment("missing_file", "name", saved[0].Blob.Name)
+		if err != nil {
+			return nil, err
 		}
-		next = at + len(split)
-		if after != "" {
-			split = append(split, segment{Type: "text", Text: after})
-		}
-		encoded := make([]json.RawMessage, len(split))
-		for i, s := range split {
-			value := map[string]string{"type": s.Type, "text": s.Text}
-			if s.isFile() {
-				value = map[string]string{"type": s.Type, "name": s.Name}
+		file.position = position
+		// The files up to the next reported one are all gone, so their names stand in this text.
+		same := 0
+		for _, other := range saved {
+			if reported >= 0 && names(other, segments[end]) {
+				break
 			}
-			data, err := json.Marshal(value)
+			if other.Blob.Name == saved[0].Blob.Name {
+				same++
+			}
+		}
+		found, ok := findMention(segments[next:end], saved[0], same, owner)
+		if !ok {
+			segments = slices.Insert(segments, end, file)
+			next = end + 1
+			continue
+		}
+		at := next + found.segment
+		split := []segment{file}
+		next = at + 1
+		if found.before != "" {
+			before, err := newSegment("text", "text", found.before)
 			if err != nil {
 				return nil, err
 			}
-			encoded[i] = data
+			split = slices.Insert(split, 0, before)
+			next++
+		}
+		if found.after != "" {
+			after, err := newSegment("text", "text", found.after)
+			if err != nil {
+				return nil, err
+			}
+			split = append(split, after)
 		}
 		segments = slices.Replace(segments, at, at+1, split...)
-		parts = slices.Replace(parts, at, at+1, encoded...)
 	}
-	return parts, nil
+	return segments, nil
 }
 
-func count[T any](items []T, match func(T) bool) (n int) {
-	for _, item := range items {
-		if match(item) {
-			n++
+// isVanished reports whether the file at position is not the reported one, which follows between.
+// saved starts at that position, or after it if the file was never stored.
+func isVanished(position int, saved []blobs.MessageFile, between []segment, reported segment) bool {
+	if len(saved) > 0 && saved[0].Position == position {
+		if _, ok := findOutboxName(between, saved[0]); ok {
+			return true
 		}
 	}
-	return n
+	// Equal files and equal names occur, so the strongest match decides, and the earliest among those.
+	content := func(file blobs.MessageFile) bool {
+		return reported.Type == "file" && file.Blob.SHA256 == reported.Blob.SHA256
+	}
+	named := func(file blobs.MessageFile) bool { return names(file, reported) }
+	both := func(file blobs.MessageFile) bool { return content(file) && named(file) }
+	for _, matches := range []func(blobs.MessageFile) bool{both, content, named} {
+		if i := slices.IndexFunc(saved, matches); i >= 0 {
+			return saved[i].Position != position
+		}
+	}
+	return false
 }
 
-// findMention returns the index of the text that mentions a file by one of names, most specific first,
-// and the text around the mention, or -1. A line with only the name is how files are attached, so it wins
-// over a mention within a sentence.
-func findMention(segments []segment, names []string) (at int, before, after string) {
-	for _, name := range names {
-		quoted := regexp.QuoteMeta(norm.NFC.String(name))
-		for _, pattern := range []string{
-			`(?m)^[ \t]*(` + quoted + `)[ \t]*$`,
-			`(?:^|[^\pL\pN_./-])(` + quoted + `)(?:$|[^0-9A-Za-z_.-]|\.(?:$|[^0-9A-Za-z]))`,
-		} {
-			mention := regexp.MustCompile(pattern)
-			for i, s := range segments {
-				if s.Type != "text" {
-					continue
-				}
-				text := norm.NFC.String(s.Text)
-				if loc := mention.FindStringSubmatchIndex(text); loc != nil {
-					return i, text[:loc[2]], text[loc[3]:]
-				}
+// names reports whether a file segment has the name of a saved file, or that of its outbox copy.
+func names(file blobs.MessageFile, reported segment) bool {
+	name := norm.NFC.String(reported.Blob.Name)
+	if reported.Type == "missing_file" {
+		name = norm.NFC.String(reported.Name)
+	}
+	return name == file.Blob.Name || name == outboxName(file.Position, file.Blob.Name)
+}
+
+type mention struct {
+	segment       int
+	before, after string
+	wholeLine     bool
+}
+
+// findMention finds the text that was the path of a vanished file. same is how many vanished files from
+// this one on share its name; they are the last ones to mention it, because attachments follow the text.
+//
+// The owner's own words can be the name of a file. Only an outbox name, or a line that is nothing but the
+// name, is certain to have been a path there.
+func findMention(segments []segment, file blobs.MessageFile, same int, owner bool) (mention, bool) {
+	if found, ok := findOutboxName(segments, file); ok {
+		return found, true
+	}
+	found := mentions(segments, file.Blob.Name)
+	lines := slices.DeleteFunc(slices.Clone(found), func(m mention) bool { return !m.wholeLine })
+	if owner || len(lines) > 0 {
+		found = lines
+	}
+	if len(found) == 0 {
+		return mention{}, false
+	}
+	return found[max(0, len(found)-same)], true
+}
+
+func findOutboxName(segments []segment, file blobs.MessageFile) (mention, bool) {
+	found := mentions(segments, outboxName(file.Position, file.Blob.Name))
+	if len(found) == 0 {
+		return mention{}, false
+	}
+	return found[len(found)-1], true
+}
+
+// mentions returns where text segments contain name as a word of its own.
+func mentions(segments []segment, name string) (found []mention) {
+	name = norm.NFC.String(name)
+	for i, s := range segments {
+		text := norm.NFC.String(s.Text)
+		for from := 0; ; {
+			at := strings.Index(text[from:], name)
+			if at < 0 {
+				break
 			}
+			before, after := text[:from+at], text[from+at+len(name):]
+			from += at + len(name)
+			if continues(before, after) {
+				continue
+			}
+			lineBefore := strings.TrimRight(before, " \t")
+			lineAfter := strings.TrimLeft(after, " \t")
+			found = append(found, mention{i, before, after,
+				(lineBefore == "" || strings.HasSuffix(lineBefore, "\n")) && (lineAfter == "" || lineAfter[0] == '\n')})
 		}
 	}
-	return -1, "", ""
+	return found
+}
+
+// continues reports whether a name between before and after is part of a longer name or path.
+func continues(before, after string) bool {
+	last, _ := utf8.DecodeLastRuneInString(before)
+	if before != "" && (unicode.IsLetter(last) || unicode.IsNumber(last) || strings.ContainsRune("_./-", last)) {
+		return true
+	}
+	// Korean particles follow a name directly, so only ASCII continues it.
+	word := func(c byte) bool { return c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' }
+	return after != "" && (word(after[0]) || after[0] == '_' || after[0] == '-') ||
+		len(after) > 1 && after[0] == '.' && word(after[1])
 }
 
 func outboxName(position int, name string) string { return fmt.Sprintf("%d-%s", position, name) }

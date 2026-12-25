@@ -158,8 +158,6 @@ func (a *adapter) restore(ref threadRef, m object) error {
 	if json.Unmarshal(m["id"], &id) != nil || id == "" || json.Unmarshal(m["segments"], &parts) != nil || parts == nil {
 		return errors.New("invalid message")
 	}
-	// Positions count files (including missing ones), not interspersed text.
-	pos := 0
 	saved, err := a.cfg.Store.MessageFiles(a.ID, ref.Space, ref.Thread, id)
 	if err != nil {
 		return err
@@ -174,44 +172,33 @@ func (a *adapter) restore(ref threadRef, m object) error {
 		return err
 	}
 	saved = saved[n:]
-	if parts, err = markVanished(parts, saved); err != nil {
+	segments, err := align(parts, saved, string(m["role"]) == `"owner"`)
+	if err != nil {
 		return err
 	}
-	for i, raw := range parts {
-		var part filePart
-		if err := json.Unmarshal(raw, &part); err != nil {
-			return err
-		}
-		if part.Type != "file" && part.Type != "missing_file" {
-			continue
-		}
+	stored := make(map[int]blobs.Blob, len(saved))
+	for _, file := range saved {
+		stored[file.Position] = file.Blob
+	}
+	parts = parts[:0]
+	for _, s := range segments {
+		blob, ok := stored[s.position]
 		switch {
-		case len(saved) > 0 && saved[0].Position == pos:
-			part.Blob = saved[0].Blob
-			saved = saved[1:]
-		case part.Type == "file":
-			b := part.Blob
-			if err := a.cfg.Store.MapMessageFile(a.ID, ref.Space, ref.Thread, id, pos, b.SHA256, norm.NFC.String(b.Name)); err != nil {
+		case !s.isFile() || !ok && s.Type == "missing_file":
+			parts = append(parts, s.raw)
+			continue
+		case !ok:
+			var part filePart
+			if err := json.Unmarshal(s.raw, &part); err != nil {
 				return err
 			}
-		default:
-			pos++
-			continue
+			blob = part.Blob
+			if err := a.cfg.Store.MapMessageFile(a.ID, ref.Space, ref.Thread, id, s.position, blob.SHA256, norm.NFC.String(blob.Name)); err != nil {
+				return err
+			}
 		}
-		part.Blob.Name = norm.NFC.String(part.Blob.Name)
-		encoded, err := json.Marshal(filePart{"file", part.Blob})
-		if err != nil {
-			return err
-		}
-		parts[i] = encoded
-		pos++
-	}
-	// A saved file that neither a part nor the text names goes after the text.
-	if pos == 0 && len(saved) == 0 {
-		return nil
-	}
-	for _, file := range saved {
-		encoded, err := json.Marshal(filePart{"file", file.Blob})
+		blob.Name = norm.NFC.String(blob.Name)
+		encoded, err := json.Marshal(filePart{"file", blob})
 		if err != nil {
 			return err
 		}
