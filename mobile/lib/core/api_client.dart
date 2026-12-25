@@ -12,6 +12,7 @@ import 'events.dart';
 import 'identity.dart';
 import 'pairing_link.dart';
 import 'pairing_state.dart';
+import 'pending_revokes.dart';
 import 'pinned_http.dart';
 import 'settings_store.dart';
 
@@ -100,6 +101,7 @@ class BridgeApiClient extends ChangeNotifier {
   }) : _secureStore = secureStore,
        _identityStore = IdentityStore(secureStore),
        _pairingStore = PairingStore(secureStore),
+       _pendingRevokes = PendingRevokeStore(secureStore),
        _cacheCleaner = cacheCleaner ?? const PlatformCacheDirectoryCleaner(),
        _clock = clock ?? DateTime.now,
        _random = random ?? Random.secure() {
@@ -112,6 +114,7 @@ class BridgeApiClient extends ChangeNotifier {
   final KeyValueSecureStore _secureStore;
   final IdentityStore _identityStore;
   final PairingStore _pairingStore;
+  final PendingRevokeStore _pendingRevokes;
   final AppSettingsStore settingsStore;
   final CacheDirectoryCleaner _cacheCleaner;
   late final PinnedHttpClientFactory? _pinnedHttpClientFactory;
@@ -145,6 +148,9 @@ class BridgeApiClient extends ChangeNotifier {
   bool _disposed = false;
   bool _restoring = false;
   String? _unpairedDeviceId;
+  bool _revoking = false;
+  bool _revokeRequested = false;
+  StreamSubscription<List<ConnectivityResult>>? _revokeOnConnectivity;
   bool _cleanupPending = false;
   bool get cleanupPending => _cleanupPending;
 
@@ -184,6 +190,7 @@ class BridgeApiClient extends ChangeNotifier {
       _phase = BridgeConnectionPhase.storageError;
     } finally {
       _restoring = false;
+      unawaited(_revokePending());
     }
     if (!_disposed) notifyListeners();
   }
@@ -259,6 +266,7 @@ class BridgeApiClient extends ChangeNotifier {
       }
       _unpairedNotice = null;
       _activatePairing(record, connectEvents: connectEvents);
+      unawaited(_revokePending());
       return record;
     } finally {
       tempTransport.close();
@@ -454,11 +462,117 @@ class BridgeApiClient extends ChangeNotifier {
   }
 
   void onAppResumed() {
+    unawaited(_revokePending());
     if (cleanupPending || _phase == BridgeConnectionPhase.storageError) {
       unawaited(initialize());
       return;
     }
     _eventsConnection?.onAppResumed();
+  }
+
+  /// Erases this phone's registration when the Mac cannot be told. The Mac is
+  /// told as soon as it can be reached, also after pairing with another one.
+  Future<void> eraseLocally() async {
+    final pairing = _pairing;
+    String? notice;
+    if (pairing != null) {
+      try {
+        final identity = await _identityStore.loadRegistered();
+        await _pendingRevokes.add(
+          PendingRevoke(
+            deviceId: pairing.deviceId,
+            hosts: pairing.hosts,
+            port: pairing.port,
+            fingerprint: pairing.fingerprint,
+            seedBase64: base64Encode(await identity.extractSeed()),
+          ),
+        );
+      } on Exception {
+        // The erase itself must not depend on this.
+        notice = 'Mac에 연결 해제를 알릴 수 없어요. Mac의 기기 목록에서 이 기기를 직접 지워 주세요.';
+      }
+    }
+    await transitionToUnpaired(notice: notice);
+    unawaited(_revokePending());
+  }
+
+  /// Asks the Mac of every erased registration to forget it. What cannot be
+  /// reached stays queued for the next start, resume or connectivity change.
+  Future<void> _revokePending() async {
+    _revokeRequested = true;
+    if (_revoking) return;
+    _revoking = true;
+    try {
+      while (_revokeRequested && !_disposed) {
+        _revokeRequested = false;
+        final pending = await _pendingRevokes.load();
+        if (_disposed) return;
+        if (pending.isEmpty) {
+          await _revokeOnConnectivity?.cancel();
+          _revokeOnConnectivity = null;
+          continue;
+        }
+        _revokeOnConnectivity ??=
+            (_connectivityStream ?? Connectivity().onConnectivityChanged)
+                .listen((results) {
+                  if (results.any((r) => r != ConnectivityResult.none)) {
+                    unawaited(_revokePending());
+                  }
+                });
+        await Future.wait(pending.map(_revokeErased));
+      }
+    } on Exception {
+      // Secure storage is locked or failing: the queue is read again on the
+      // next start, resume or connectivity change.
+    } finally {
+      _revoking = false;
+    }
+  }
+
+  Future<void> _revokeErased(PendingRevoke entry) async {
+    final transport = PinnedTransport(
+      fingerprintHex: entry.fingerprint,
+      factory: _pinnedHttpClientFactory,
+    );
+    Future<http.Response> send(
+      Future<http.BaseRequest> Function(Uri baseUri) buildRequest,
+    ) => _sendAcrossHosts(
+      transport: transport,
+      hosts: entry.hosts,
+      port: entry.port,
+      preferredHost: null,
+      buildRequest: buildRequest,
+    );
+    try {
+      var response = await _requestSession(
+        identity: await DeviceIdentity.fromSeed(base64Decode(entry.seedBase64)),
+        deviceId: entry.deviceId,
+        fingerprint: entry.fingerprint,
+        send: send,
+      );
+      if (response.statusCode == 200) {
+        final token = _decodeJsonObject(response.body)['token'] as String;
+        response = await send(
+          (baseUri) async => http.Request(
+            'DELETE',
+            baseUri.replace(path: '/v1/devices/self'),
+          )..headers['Authorization'] = 'Bearer $token',
+        );
+      }
+      final forgotten = switch (response.statusCode) {
+        204 => true,
+        401 => const {
+          'revoked',
+          'expired',
+        }.contains(_extractErrorCode(response.body)),
+        _ => false,
+      };
+      if (forgotten) await _pendingRevokes.remove(entry.deviceId);
+    } on BridgeNetworkException {
+      // Still unreachable: the entry stays queued.
+    } finally {
+      transport.close();
+    }
   }
 
   Future<void>? _wiping;
@@ -786,46 +900,22 @@ class BridgeApiClient extends ChangeNotifier {
       );
     }
 
-    final identity = await _identityStore.loadRegistered();
-    final timestamp = _formatRfc3339Utc(_clock().toUtc());
-    final nonceBytes = Uint8List(16);
-    for (var i = 0; i < nonceBytes.length; i++) {
-      nonceBytes[i] = _random.nextInt(256);
-    }
-    final nonceBase64 = base64Encode(nonceBytes);
-
-    final signatureBase64 = await identity.signSessionBase64(
-      SessionSignInput(
-        deviceId: activePairing.deviceId,
-        timestamp: timestamp,
-        nonce: nonceBase64,
-        certFingerprint: activePairing.fingerprint,
+    final response = await _requestSession(
+      identity: await _identityStore.loadRegistered(),
+      deviceId: activePairing.deviceId,
+      fingerprint: activePairing.fingerprint,
+      send: (buildRequest) => _sendAcrossHosts(
+        transport: activeTransport,
+        hosts: activePairing.hosts,
+        port: activePairing.port,
+        preferredHost: _preferredHost,
+        onHostSucceeded: (host) {
+          if (_generation == expectedGen) {
+            _preferredHost = host;
+          }
+        },
+        buildRequest: buildRequest,
       ),
-    );
-
-    final payload = jsonEncode(<String, dynamic>{
-      'deviceId': activePairing.deviceId,
-      'timestamp': timestamp,
-      'nonce': nonceBase64,
-      'signature': signatureBase64,
-    });
-
-    final response = await _sendAcrossHosts(
-      transport: activeTransport,
-      hosts: activePairing.hosts,
-      port: activePairing.port,
-      preferredHost: _preferredHost,
-      onHostSucceeded: (host) {
-        if (_generation == expectedGen) {
-          _preferredHost = host;
-        }
-      },
-      buildRequest: (baseUri) async {
-        final req = http.Request('POST', baseUri.replace(path: '/v1/session'));
-        req.headers['Content-Type'] = 'application/json';
-        req.body = payload;
-        return req;
-      },
     );
 
     if (response.statusCode == 401) {
@@ -851,6 +941,45 @@ class BridgeApiClient extends ChangeNotifier {
       _sessionToken = _SessionToken(token: token, expiresAt: expiresAt);
     }
     return token;
+  }
+
+  Future<http.Response> _requestSession({
+    required DeviceIdentity identity,
+    required String deviceId,
+    required String fingerprint,
+    required Future<http.Response> Function(
+      Future<http.BaseRequest> Function(Uri baseUri) buildRequest,
+    )
+    send,
+  }) async {
+    final timestamp = _formatRfc3339Utc(_clock().toUtc());
+    final nonceBytes = Uint8List(16);
+    for (var i = 0; i < nonceBytes.length; i++) {
+      nonceBytes[i] = _random.nextInt(256);
+    }
+    final nonceBase64 = base64Encode(nonceBytes);
+
+    final signatureBase64 = await identity.signSessionBase64(
+      SessionSignInput(
+        deviceId: deviceId,
+        timestamp: timestamp,
+        nonce: nonceBase64,
+        certFingerprint: fingerprint,
+      ),
+    );
+
+    final payload = jsonEncode(<String, dynamic>{
+      'deviceId': deviceId,
+      'timestamp': timestamp,
+      'nonce': nonceBase64,
+      'signature': signatureBase64,
+    });
+    return send((baseUri) async {
+      final req = http.Request('POST', baseUri.replace(path: '/v1/session'));
+      req.headers['Content-Type'] = 'application/json';
+      req.body = payload;
+      return req;
+    });
   }
 
   Future<http.Response> _sendAcrossHosts({
@@ -948,6 +1077,7 @@ class BridgeApiClient extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    unawaited(_revokeOnConnectivity?.cancel());
     unawaited(_teardownActiveTransport());
     unawaited(_eventsController.close());
     unawaited(_deviceUpdates.close());

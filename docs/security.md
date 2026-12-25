@@ -58,6 +58,15 @@ Revoking a device, from the Mac, from a phone or by expiry, immediately rejects 
 WebSockets with code 4401, deletes its push tokens and tells the other devices.
 A revoked device cannot come back; it has to pair again as a new one.
 
+A phone that erases its registration while the Mac is unreachable stays paired on the Mac until it can tell it.
+The app keeps the old device ID, addresses, certificate fingerprint and signing key in the phone's secure storage
+for this only. It tries again when it starts, returns to the foreground or gets a network connection, and deletes
+the entry once the Mac confirms.
+
+Until then that Mac may still send pushes. Each push names its pairing, and the phone hides the content of any other
+pairing's. On iOS a silent notice remains when the app is not open, and iOS shows the original text if the app's
+notification extension fails to run or takes longer than about 30 seconds.
+
 ## Retention
 
 The phone chooses at pairing: disconnect after 7, 30 or 90 days without use, or never.

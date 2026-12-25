@@ -11,6 +11,7 @@ import 'package:name14/core/events.dart';
 import 'package:name14/core/identity.dart';
 import 'package:name14/core/pairing_link.dart';
 import 'package:name14/core/pairing_state.dart';
+import 'package:name14/core/pending_revokes.dart';
 import 'package:name14/core/settings_store.dart';
 import 'package:name14/features/composer/pending_send.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -32,6 +33,8 @@ class _FakeBridgeDaemon {
   final HttpServer server;
 
   String authOutcome = 'active';
+  bool unreachable = false;
+  int droppedRequests = 0;
   bool rejectPair = false;
   int sessionCalls = 0;
   int devicesCalls = 0;
@@ -73,6 +76,11 @@ class _FakeBridgeDaemon {
 
   Future<void> _handleRequest(HttpRequest req) async {
     final path = req.uri.path;
+    if (unreachable) {
+      droppedRequests += 1;
+      (await req.response.detachSocket(writeHeaders: false)).destroy();
+      return;
+    }
 
     if (req.method == 'POST' && path == '/v1/pair') {
       final raw = await utf8.decoder.bind(req).join();
@@ -284,17 +292,21 @@ void main() {
   Future<BridgeApiClient> register(
     KeyValueSecureStore store, {
     bool rejectMarkers = false,
+    _FakeBridgeDaemon? mac,
+    Stream<List<ConnectivityResult>> connectivity = const Stream.empty(),
   }) async {
+    final target = mac ?? daemon;
     final client = await createClient(
       secureStore: store,
       rejectMarkers: rejectMarkers,
+      connectivity: connectivity,
     );
     addTearDown(client.dispose);
     await client.pair(
       PairSubmission(
         link: PairingLink.parse(
-          'name14://pair?v=1&h=127.0.0.1&p=${daemon.port}'
-          '&fp=${daemon.cert.fingerprintHex}&c=$validCode&n=Mac',
+          'name14://pair?v=1&h=127.0.0.1&p=${target.port}'
+          '&fp=${target.cert.fingerprintHex}&c=$validCode&n=Mac',
         ),
         deviceName: 'Phone',
         platform: 'ios',
@@ -548,6 +560,116 @@ void main() {
       },
     );
   }
+
+  group('a registration erased while its Mac was unreachable', () {
+    late StreamController<List<ConnectivityResult>> connectivity;
+    late InMemorySecureStore store;
+    late BridgeApiClient client;
+
+    setUp(() async {
+      connectivity = StreamController.broadcast();
+      addTearDown(connectivity.close);
+      store = InMemorySecureStore();
+      client = await register(store, connectivity: connectivity.stream);
+      daemon.unreachable = true;
+      await client.eraseLocally();
+      await _waitFor(() => daemon.droppedRequests == 1);
+    });
+
+    bool isQueued() => store.snapshot.containsKey(PendingRevokeStore.storageKey);
+
+    test('keeps only what the revocation needs', () {
+      expect(client.phase, BridgeConnectionPhase.unpaired);
+      expect(client.unpairedNotice, isNull);
+      expect(store.snapshot.keys, {
+        AppSettingsStore.unpairedKey,
+        PendingRevokeStore.storageKey,
+      });
+    });
+
+    test('is revoked when the network returns, after failed tries', () async {
+      connectivity.add([ConnectivityResult.wifi]);
+      await _waitFor(() => daemon.droppedRequests == 2);
+      expect(isQueued(), isTrue);
+
+      daemon.unreachable = false;
+      connectivity.add([ConnectivityResult.wifi]);
+      await _waitFor(() => !isQueued());
+      expect(daemon.deleteSelfCalls, 1);
+      expect(store.snapshot, onlyRevocationMarker);
+    });
+
+    test('is revoked when the app resumes', () async {
+      daemon.unreachable = false;
+      client.onAppResumed();
+      await _waitFor(() => !isQueued());
+      expect(daemon.deleteSelfCalls, 1);
+    });
+
+    test('is revoked at the next app start', () async {
+      daemon.unreachable = false;
+      final restarted = await createClient(secureStore: store);
+      addTearDown(restarted.dispose);
+      await restarted.initialize(connectEvents: false);
+      await _waitFor(() => !isQueued());
+      expect(daemon.deleteSelfCalls, 1);
+    });
+
+    for (final outcome in ['revoked', 'expired']) {
+      test('is forgotten when the Mac answers $outcome', () async {
+        daemon
+          ..unreachable = false
+          ..authOutcome = outcome;
+        client.onAppResumed();
+        await _waitFor(() => !isQueued());
+        expect(daemon.deleteSelfCalls, 0);
+      });
+    }
+
+    test('stays queued while the Mac does not confirm it', () async {
+      daemon
+        ..unreachable = false
+        ..deleteStatus = 502;
+      client.onAppResumed();
+      await _waitFor(() => daemon.deleteSelfCalls == 1);
+      daemon.authOutcome = 'unauthorized';
+      client.onAppResumed();
+      await _waitFor(() => daemon.sessionCalls == 2);
+      expect(isQueued(), isTrue);
+
+      daemon
+        ..authOutcome = 'active'
+        ..deleteStatus = 204;
+      client.onAppResumed();
+      await _waitFor(() => !isQueued());
+    });
+
+    test('is revoked after pairing with another Mac, which stays paired', () async {
+      final other = await _FakeBridgeDaemon.start();
+      addTearDown(other.close);
+      final paired = await register(store, mac: other);
+      await _waitFor(() => daemon.droppedRequests == 2);
+      expect(isQueued(), isTrue);
+
+      daemon.unreachable = false;
+      paired.onAppResumed();
+      await _waitFor(() => !isQueued());
+      expect(daemon.deleteSelfCalls, 1);
+      expect(other.deleteSelfCalls, 0);
+      expect(paired.phase, BridgeConnectionPhase.paired);
+      await paired.listDevices();
+    });
+  });
+
+  test('a local erase that cannot be queued still erases and says so', () async {
+    final storage = FaultyStorage();
+    final client = await register(FlutterKeyValueSecureStore(storage));
+    storage.inaccessible = PendingRevokeStore.storageKey;
+    await client.eraseLocally();
+    expect(client.phase, BridgeConnectionPhase.unpaired);
+    expect(storage.values, onlyRevocationMarker);
+    expect(client.unpairedNotice, contains('직접 지워'));
+  });
 
   const frame =
       '{"type":"resync","seq":20,"app":null,"space":null,"payload":{}}';
