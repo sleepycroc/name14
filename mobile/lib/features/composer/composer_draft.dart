@@ -2,12 +2,14 @@ import '../../core/api_client.dart';
 import '../../core/chat_models.dart';
 import '../../core/pairing_state.dart';
 import '../voice/voice_conversation_controller.dart';
+import 'pending_send.dart';
 
 class ComposerDraftController {
   ComposerDraftController({
     required this.apiClient,
     required this.space,
     this.thread,
+    this.onSendStateChanged,
     String Function()? uuidGenerator,
   }) : _uuidGenerator = uuidGenerator ?? generateUuidV4,
        _idempotencyKey = (uuidGenerator ?? generateUuidV4)();
@@ -15,6 +17,7 @@ class ComposerDraftController {
   final BridgeApiClient apiClient;
   final String space;
   String? thread;
+  final void Function()? onSendStateChanged;
   final String Function() _uuidGenerator;
 
   String _idempotencyKey;
@@ -22,6 +25,7 @@ class ComposerDraftController {
   String _source = 'text';
   final List<BlobMetadata> _attachments = <BlobMetadata>[];
   bool _sending = false;
+  PendingSend? _pendingSend;
   bool _uploading = false;
   String? _errorMessage;
 
@@ -30,6 +34,7 @@ class ComposerDraftController {
   String get source => _source;
   List<BlobMetadata> get attachments => List<BlobMetadata>.unmodifiable(_attachments);
   bool get sending => _sending;
+  bool get waitingForConnection => _pendingSend?.waiting ?? false;
   bool get uploading => _uploading;
   String? get errorMessage => _errorMessage;
 
@@ -77,39 +82,36 @@ class ComposerDraftController {
     _errorMessage = message;
   }
 
-  /// Sends the current draft. Reuses the same [idempotencyKey] across retries
-  /// when a network or adapter error occurs, rotating it only after a success
-  /// or explicit discard.
+  void retryNow() => _pendingSend?.retryNow();
+
+  void cancelSend() => _pendingSend?.cancel();
+
+  /// Sends the current draft, waiting out connection failures. Reuses the same
+  /// [idempotencyKey] when the owner sends again after another error, rotating
+  /// it only after a success or explicit discard.
   Future<ChatSendResult> submit() async {
     if (!canSubmit) {
       throw StateError('Draft cannot be submitted while empty or busy');
     }
     _sending = true;
     _errorMessage = null;
-    final keyToUse = _idempotencyKey;
-    final params = <String, dynamic>{
-      'space': space,
-      if (thread != null) 'thread': thread,
-      'text': _text.trim(),
-      'source': _source,
-      'attachments': _attachments.map((b) => b.sha256).toList(),
-      'idempotencyKey': keyToUse,
-    };
+    final pending = PendingSend.toThread(
+      apiClient: apiClient,
+      space: space,
+      thread: thread,
+      text: _text.trim(),
+      source: _source,
+      attachments: _attachments.map((b) => b.sha256).toList(),
+      idempotencyKey: _idempotencyKey,
+    )..addListener(() => onSendStateChanged?.call());
+    _pendingSend = pending;
 
     try {
-      final raw = await apiClient.callApp(
-        doriDockAppId,
-        'threads.send',
-        params,
-      );
-      final result = ChatSendResult.fromJson(raw);
+      final result = await pending.result;
       thread = result.threadId;
       _resetForNextDraft();
       return result;
     } on BridgeApiException catch (e) {
-      _errorMessage = e.koreanMessage;
-      rethrow;
-    } on BridgeNetworkException catch (e) {
       _errorMessage = e.koreanMessage;
       rethrow;
     } on Object {
@@ -117,6 +119,7 @@ class ComposerDraftController {
       rethrow;
     } finally {
       _sending = false;
+      _pendingSend = null;
     }
   }
 

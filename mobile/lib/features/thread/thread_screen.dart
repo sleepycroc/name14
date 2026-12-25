@@ -59,6 +59,9 @@ class ThreadScreenState extends State<ThreadScreen> {
   String? _errorMessage;
   int _revision = 0;
 
+  /// The thread this screen shows, including one created after it opened.
+  String? get activeThreadId => _activeThreadId;
+
   @override
   void initState() {
     super.initState();

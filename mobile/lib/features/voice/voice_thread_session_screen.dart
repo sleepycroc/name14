@@ -7,6 +7,7 @@ import '../../core/chat_models.dart';
 import '../../core/pairing_state.dart';
 import '../composer/attachment_picker.dart';
 import '../composer/composer.dart';
+import '../composer/pending_send.dart';
 import '../thread/attachment_opener.dart';
 import '../thread/thread_screen.dart';
 import 'speech_engine.dart';
@@ -52,6 +53,7 @@ class _VoiceThreadSessionScreenState extends State<VoiceThreadSessionScreen> {
   late final SpeechInput _speechInput;
   late final SpeechOutput _speechOutput;
   late final VoiceConversationController _voiceController;
+  final ValueNotifier<bool> _composerSending = ValueNotifier<bool>(false);
   String? _manualSpeakingMessageId;
   List<ChatMessage> _latestMessages = const <ChatMessage>[];
 
@@ -77,34 +79,41 @@ class _VoiceThreadSessionScreenState extends State<VoiceThreadSessionScreen> {
   @override
   void dispose() {
     _voiceController.dispose();
+    _composerSending.dispose();
     super.dispose();
   }
 
-  Future<ChatSendResult> _sendVoiceMessage({
+  String? get _activeThreadId =>
+      _threadKey.currentState?.activeThreadId ?? widget.threadId;
+
+  PendingSend _sendVoiceMessage({
     required String text,
     required String? threadId,
     required String idempotencyKey,
-  }) async {
-    final raw = await widget.apiClient.callApp(
-      doriDockAppId,
-      'threads.send',
-      <String, dynamic>{
-        'space': widget.space,
-        'thread': ?threadId,
-        'text': text,
-        'source': 'voice',
-        'attachments': const <String>[],
-        'idempotencyKey': idempotencyKey,
-      },
+  }) {
+    final pending = PendingSend.toThread(
+      apiClient: widget.apiClient,
+      space: widget.space,
+      thread: threadId ?? _activeThreadId,
+      text: text,
+      source: 'voice',
+      idempotencyKey: idempotencyKey,
     );
-    final res = ChatSendResult.fromJson(raw);
-    _threadKey.currentState?.reloadThreadForSent(res.threadId);
-    return res;
+    unawaited(
+      pending.result.then<void>(
+        (sent) => _threadKey.currentState?.reloadThreadForSent(sent.threadId),
+        onError: (Object _) {
+          // The voice controller awaits the same result and reports failures.
+        },
+      ),
+    );
+    return pending;
   }
 
   Future<void> _toggleVoiceConversation() async {
     if (_manualSpeakingMessageId != null) {
       await _speechOutput.stop();
+      if (!mounted) return;
       setState(() {
         _manualSpeakingMessageId = null;
       });
@@ -115,7 +124,7 @@ class _VoiceThreadSessionScreenState extends State<VoiceThreadSessionScreen> {
     }
     final settings = widget.apiClient.settingsStore.load();
     await _voiceController.start(
-      threadId: widget.threadId,
+      threadId: _activeThreadId,
       localeId: settings.speechLocale,
       autoSend: settings.autoSendOnSpeechPause,
       readRepliesAloud: settings.readRepliesAloud,
@@ -186,14 +195,16 @@ class _VoiceThreadSessionScreenState extends State<VoiceThreadSessionScreen> {
         onMessagesChanged: _handleMessagesChanged,
         headerActions: [
           ListenableBuilder(
-            listenable: _voiceController,
+            listenable: Listenable.merge([_voiceController, _composerSending]),
             builder: (context, _) {
               final active = _voiceController.isActive;
               return Padding(
                 padding: const EdgeInsets.only(right: 6),
                 child: TextButton.icon(
                   key: const Key('thread_header_voice_button'),
-                  onPressed: _toggleVoiceConversation,
+                  onPressed: !active && _composerSending.value
+                      ? null
+                      : _toggleVoiceConversation,
                   icon: Icon(
                     active
                         ? Icons.record_voice_over
@@ -219,6 +230,8 @@ class _VoiceThreadSessionScreenState extends State<VoiceThreadSessionScreen> {
             filePicker: widget.filePicker,
             speechInput: _speechInput,
             voiceController: _voiceController,
+            onToggleVoiceConversation: _toggleVoiceConversation,
+            onSendingChanged: (sending) => _composerSending.value = sending,
             initialAttachments: widget.initialAttachments,
           );
         },

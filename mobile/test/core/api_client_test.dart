@@ -12,10 +12,18 @@ import 'package:name14/core/identity.dart';
 import 'package:name14/core/pairing_link.dart';
 import 'package:name14/core/pairing_state.dart';
 import 'package:name14/core/settings_store.dart';
+import 'package:name14/features/composer/pending_send.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/faulty_storage.dart';
 import '../helpers/test_tls_server.dart';
+
+class _RejectMarkers extends AppSettingsStore {
+  _RejectMarkers(super.prefs);
+
+  @override
+  Future<bool> markUnpaired(String deviceId) async => false;
+}
 
 class _FakeBridgeDaemon {
   _FakeBridgeDaemon._(this.cert, this.server);
@@ -24,6 +32,7 @@ class _FakeBridgeDaemon {
   final HttpServer server;
 
   String authOutcome = 'active';
+  bool rejectPair = false;
   int sessionCalls = 0;
   int devicesCalls = 0;
   int deleteSelfCalls = 0;
@@ -31,6 +40,8 @@ class _FakeBridgeDaemon {
   bool failRefresh = false;
   Map<String, dynamic>? lastPairBody;
   Map<String, dynamic>? lastAppCallBody;
+  bool dropSends = false;
+  final List<Object?> sendParams = <Object?>[];
   Map<String, dynamic>? lastPushTokenBody;
   Map<String, dynamic>? lastDevPushTokenBody;
   final Map<String, List<int>> blobs = <String, List<int>>{};
@@ -66,6 +77,10 @@ class _FakeBridgeDaemon {
     if (req.method == 'POST' && path == '/v1/pair') {
       final raw = await utf8.decoder.bind(req).join();
       lastPairBody = jsonDecode(raw) as Map<String, dynamic>;
+      if (rejectPair) {
+        _writeJson(req, 401, {'error': 'unauthorized'});
+        return;
+      }
       _writeJson(req, 200, <String, dynamic>{
         'deviceId': 'dev_test_01',
         'macName': '테스트 MacBook',
@@ -157,6 +172,19 @@ class _FakeBridgeDaemon {
     if (req.method == 'POST' && path == '/v1/apps/dori-dock/call') {
       final raw = await utf8.decoder.bind(req).join();
       lastAppCallBody = jsonDecode(raw) as Map<String, dynamic>;
+      if (lastAppCallBody!['method'] == 'threads.send') {
+        sendParams.add(lastAppCallBody!['params']);
+        if (dropSends) {
+          (await req.response.detachSocket(writeHeaders: false)).destroy();
+          return;
+        }
+        _writeJson(req, 200, <String, dynamic>{
+          'threadId': 'th_1',
+          'messageId': 'm_1',
+          'status': 'working',
+        });
+        return;
+      }
       _writeJson(req, 200, <String, dynamic>{
         'spaces': <Map<String, dynamic>>[
           <String, dynamic>{'id': 'work', 'name': 'Work', 'selected': true},
@@ -215,6 +243,7 @@ class _FakeBridgeDaemon {
 
 void main() {
   const validCode = 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U';
+  const onlyRevocationMarker = {'name14.unpaired': 'dev_test_01'};
 
   late _FakeBridgeDaemon daemon;
   late Directory cacheTempDir;
@@ -234,21 +263,31 @@ void main() {
 
   Future<BridgeApiClient> createClient({
     required KeyValueSecureStore secureStore,
+    bool rejectMarkers = false,
     List<Duration>? backoff,
+    Stream<List<ConnectivityResult>> connectivity = const Stream.empty(),
   }) async {
     final prefs = await SharedPreferences.getInstance();
     return BridgeApiClient(
       secureStore: secureStore,
-      settingsStore: AppSettingsStore(prefs),
+      settingsStore: rejectMarkers
+          ? _RejectMarkers(prefs)
+          : AppSettingsStore(prefs),
       cacheCleaner: DirectoryCacheCleaner(cacheTempDir),
-      connectivityStream: const Stream<List<ConnectivityResult>>.empty(),
+      connectivityStream: connectivity,
       eventsBackoffSchedule:
           backoff ?? const <Duration>[Duration(milliseconds: 40)],
     );
   }
 
-  Future<BridgeApiClient> register(KeyValueSecureStore store) async {
-    final client = await createClient(secureStore: store);
+  Future<BridgeApiClient> register(
+    KeyValueSecureStore store, {
+    bool rejectMarkers = false,
+  }) async {
+    final client = await createClient(
+      secureStore: store,
+      rejectMarkers: rejectMarkers,
+    );
     addTearDown(client.dispose);
     await client.pair(
       PairSubmission(
@@ -325,6 +364,99 @@ void main() {
     });
   }
 
+  Future<BridgeApiClient> restart(KeyValueSecureStore store) async {
+    await (await SharedPreferences.getInstance()).reload();
+    final client = await createClient(secureStore: store);
+    addTearDown(client.dispose);
+    await client.initialize(connectEvents: false);
+    return client;
+  }
+
+  test(
+    'revocation blocks a restored secure snapshot until new pairing succeeds',
+    () async {
+      final store = InMemorySecureStore();
+      final client = await register(store);
+      final snapshot = store.snapshot;
+      daemon.authOutcome = 'revoked';
+      await expectLater(
+        client.listDevices(),
+        throwsA(isA<BridgeApiException>()),
+      );
+      expect(client.cleanupPending, isFalse);
+      expect(store.snapshot, isNot(contains(IdentityStore.seedStorageKey)));
+      final replay = InMemorySecureStore(snapshot);
+      final restored = await restart(replay);
+      expect(restored.phase, BridgeConnectionPhase.unpaired);
+      expect(replay.snapshot, isNot(contains(PairingStore.storageKey)));
+      expect(restored.cleanupPending, isFalse);
+
+      daemon.authOutcome = 'active';
+      daemon.rejectPair = true;
+      await expectLater(register(replay), throwsA(isA<BridgeApiException>()));
+      final secondReplay = InMemorySecureStore(snapshot);
+      expect(
+        (await restart(secondReplay)).phase,
+        BridgeConnectionPhase.unpaired,
+      );
+      daemon.rejectPair = false;
+      await register(secondReplay);
+      expect(
+        secondReplay.snapshot[IdentityStore.seedStorageKey],
+        isNot(snapshot[IdentityStore.seedStorageKey]),
+      );
+      expect((await restart(secondReplay)).phase, BridgeConnectionPhase.paired);
+    },
+  );
+
+  for (final failedDeletes in [false, true]) {
+    test(
+      'rejected preference markers still erase and block restore (failed deletes: $failedDeletes)',
+      () async {
+        final storage = FaultyStorage()..ignoreDeletes = failedDeletes;
+        final store = FlutterKeyValueSecureStore(storage);
+        final client = await register(store, rejectMarkers: true);
+        daemon.authOutcome = 'expired';
+        await expectLater(
+          client.listDevices(),
+          throwsA(isA<BridgeApiException>()),
+        );
+        expect(client.phase, BridgeConnectionPhase.unpaired);
+        expect(
+          storage.deletes,
+          containsAll([IdentityStore.seedStorageKey, PairingStore.storageKey]),
+        );
+        if (!failedDeletes) {
+          expect(storage.values, isNot(contains(IdentityStore.seedStorageKey)));
+          expect(storage.values, isNot(contains(PairingStore.storageKey)));
+        }
+        storage.ignoreDeletes = false;
+        final fresh = await restart(store);
+        expect(fresh.phase, BridgeConnectionPhase.unpaired);
+        expect(storage.values, isNot(contains(IdentityStore.seedStorageKey)));
+        expect(storage.values, isNot(contains(PairingStore.storageKey)));
+      },
+    );
+  }
+
+  test(
+    'both marker backends failing cannot prevent credential deletion',
+    () async {
+      final storage = FaultyStorage();
+      final store = FlutterKeyValueSecureStore(storage);
+      final client = await register(store, rejectMarkers: true);
+      storage.throwOnWrite = true;
+      daemon.authOutcome = 'revoked';
+      await expectLater(
+        client.listDevices(),
+        throwsA(isA<BridgeApiException>()),
+      );
+      expect(client.phase, BridgeConnectionPhase.unpaired);
+      expect(storage.values, isEmpty);
+      expect((await restart(store)).phase, BridgeConnectionPhase.unpaired);
+    },
+  );
+
   for (final throws in [true, false]) {
     test(
       'revocation survives restart when deletes ${throws ? "throw" : "silently fail"}',
@@ -353,7 +485,7 @@ void main() {
         );
         storage.throwOnDelete = storage.ignoreDeletes = false;
         await restarted.initialize(connectEvents: false);
-        expect(storage.values, isEmpty);
+        expect(storage.values, onlyRevocationMarker);
         expect(restarted.phase, BridgeConnectionPhase.unpaired);
       },
     );
@@ -395,7 +527,7 @@ void main() {
         expect(daemon.deleteSelfCalls, 2);
         daemon.deleteStatus = 204;
         await client.revokeDevice('dev_test_01', isCurrent: true);
-        expect(store.snapshot, isEmpty);
+        expect(store.snapshot, onlyRevocationMarker);
       }
     });
   }
@@ -411,7 +543,7 @@ void main() {
         expect(daemon.sessionCalls, 1);
         expect(daemon.deleteSelfCalls, outcome == 'active' ? 1 : 0);
         expect(client.phase, BridgeConnectionPhase.unpaired);
-        expect(store.snapshot, isEmpty);
+        expect(store.snapshot, onlyRevocationMarker);
       },
     );
   }
@@ -607,11 +739,105 @@ void main() {
 
         expect(client.phase, BridgeConnectionPhase.unpaired);
         expect(client.pairing, isNull);
-        expect(secureStore.snapshot, isEmpty);
+        expect(secureStore.snapshot, onlyRevocationMarker);
         expect(await cached.exists(), isFalse);
       },
     );
   }
+
+  group('a send that failed while the events socket stayed up', () {
+    late StreamController<List<ConnectivityResult>> connectivity;
+    late BridgeApiClient client;
+    late StreamIterator<BridgeEvent> events;
+    late PendingSend pending;
+    var seq = 0;
+
+    Future<void> deliverEvent() async {
+      seq += 1;
+      daemon.activeSockets.single.add(
+        jsonEncode(<String, dynamic>{
+          'seq': seq,
+          'type': 'thread.changed',
+          'app': 'dori-dock',
+          'space': 'work',
+          'payload': const <String, dynamic>{},
+        }),
+      );
+      await events.moveNext().timeout(const Duration(seconds: 5));
+    }
+
+    setUp(() async {
+      seq = 0;
+      connectivity = StreamController<List<ConnectivityResult>>.broadcast();
+      addTearDown(connectivity.close);
+      client = await createClient(
+        secureStore: InMemorySecureStore(),
+        connectivity: connectivity.stream,
+      );
+      addTearDown(client.dispose);
+      events = StreamIterator<BridgeEvent>(client.events);
+      addTearDown(events.cancel);
+      final connected = client.connectionRestored.first;
+      await client.pair(
+        PairSubmission(
+          link: PairingLink.parse(
+            'name14://pair?v=1&h=127.0.0.1&p=${daemon.port}'
+            '&fp=${daemon.cert.fingerprintHex}&c=$validCode&n=Mac',
+          ),
+          deviceName: 'Phone',
+          platform: 'ios',
+          retention: RetentionPolicy.forever,
+        ),
+      );
+      await connected.timeout(const Duration(seconds: 5));
+
+      connectivity.add(<ConnectivityResult>[ConnectivityResult.none]);
+      daemon.dropSends = true;
+      pending = PendingSend.toThread(
+        apiClient: client,
+        space: 'work',
+        thread: 'th_1',
+        text: '끊겨도 한 번만',
+        source: 'text',
+        idempotencyKey: 'key-1',
+      );
+      addTearDown(pending.cancel);
+      final waiting = Completer<void>();
+      pending.addListener(() {
+        if (pending.waiting && !waiting.isCompleted) waiting.complete();
+      });
+      await waiting.future.timeout(const Duration(seconds: 5));
+      daemon.dropSends = false;
+      expect(daemon.sendParams, hasLength(1));
+    });
+
+    final recoveries = <String, Future<void> Function()>{
+      'the phone comes online and a live event arrives': () async {
+        connectivity.add(<ConnectivityResult>[ConnectivityResult.wifi]);
+        await deliverEvent();
+      },
+      'only the phone comes online': () async =>
+          connectivity.add(<ConnectivityResult>[ConnectivityResult.wifi]),
+      'only a live event arrives': deliverEvent,
+      'only another request is answered': () async => client.listDevices(),
+    };
+    for (final MapEntry(key: name, value: recover) in recoveries.entries) {
+      test('is resent exactly once with the same key when $name', () async {
+        await recover();
+        await pending.result.timeout(const Duration(seconds: 5));
+
+        // Later signs of the same recovery send nothing more.
+        connectivity.add(<ConnectivityResult>[ConnectivityResult.wifi]);
+        await deliverEvent();
+        await client.listDevices();
+
+        expect(daemon.sendParams, hasLength(2));
+        expect(daemon.sendParams.last, daemon.sendParams.first);
+        expect((daemon.sendParams.last! as Map)['idempotencyKey'], 'key-1');
+        expect(daemon.seenEventSinceValues, hasLength(1));
+      });
+    }
+  });
 
   test('events WebSocket persists since, reconnects with updated seq, and treats close 4401 as Unpaired', () async {
     final secureStore = InMemorySecureStore();
@@ -626,6 +852,7 @@ void main() {
     final received = <BridgeEvent>[];
     final sub = client.events.listen(received.add);
     addTearDown(sub.cancel);
+    final firstConnection = client.connectionRestored.first;
 
     await client.pair(
       PairSubmission(
@@ -636,6 +863,7 @@ void main() {
       ),
       connectEvents: true,
     );
+    await firstConnection.timeout(const Duration(seconds: 5));
 
     // Wait for first WebSocket connection.
     await _waitFor(() => daemon.activeSockets.length == 1);
@@ -654,7 +882,8 @@ void main() {
     await _waitFor(() => received.any((e) => e.seq == 12));
     expect(client.settingsStore.loadLastEventSeq('dev_test_01'), 12);
 
-    // Normal close triggers reconnect with since=12.
+    // Normal close triggers reconnect with since=12 and announces it.
+    final reconnection = client.connectionRestored.first;
     await daemon.activeSockets.first.close(1001, 'restart');
     await _waitFor(
       () =>
@@ -662,6 +891,7 @@ void main() {
           daemon.activeSockets.length == 1,
     );
     expect(daemon.seenEventSinceValues.last, 12);
+    await reconnection.timeout(const Duration(seconds: 5));
 
     // Close code 4401 transitions client to Unpaired and wipes keys.
     await daemon.activeSockets.first.close(
@@ -671,7 +901,7 @@ void main() {
     await _waitFor(() => client.phase == BridgeConnectionPhase.unpaired);
 
     expect(client.phase, BridgeConnectionPhase.unpaired);
-    expect(secureStore.snapshot, isEmpty);
+    expect(secureStore.snapshot, onlyRevocationMarker);
   });
 }
 

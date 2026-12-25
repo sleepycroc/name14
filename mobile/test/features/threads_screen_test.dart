@@ -90,6 +90,19 @@ void main() {
       expect(find.text('진행 중 (1)'), findsOneWidget);
       expect(find.text('대기 (1)'), findsOneWidget);
       expect(find.text('완료 (1)'), findsOneWidget);
+      for (final (id, chip) in [
+        ('t_work', '진행 중'),
+        ('t_wait', '대기'),
+        ('t_done', '완료'),
+      ]) {
+        expect(
+          find.descendant(
+            of: find.byKey(Key('thread_tile_$id')),
+            matching: find.text(chip),
+          ),
+          findsOneWidget,
+        );
+      }
       expect(find.text('모바일 브리지 구현'), findsOneWidget);
       expect(find.text('권한 문구 검토 대기'), findsOneWidget);
       expect(find.text('로그인 버그 수정'), findsOneWidget);
@@ -151,6 +164,35 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('실시간 추가된 대화'), findsOneWidget);
+
+      // thread.done moves the thread to 완료 with its unseen dot.
+      client.threadsBySpace['personal']!.last
+        ..['status'] = 'done'
+        ..['unseenDone'] = true;
+      client.emitEvent(
+        const BridgeEvent(
+          seq: 11,
+          type: 'thread.done',
+          app: 'dori-dock',
+          space: 'personal',
+          payload: <String, dynamic>{},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('완료 (2)'), findsOneWidget);
+      expect(find.byKey(const Key('thread_unseen_dot_t_live')), findsOneWidget);
+
+      // Pull to refresh fetches without any event.
+      client.threadsBySpace['personal']!.add(
+        _threadJson(
+          id: 't_pulled',
+          displayTitle: '당겨서 받은 대화',
+          status: 'waiting',
+        ),
+      );
+      await tester.fling(find.text('완료 (2)'), const Offset(0, 400), 1000);
+      await tester.pumpAndSettle();
+      expect(find.text('당겨서 받은 대화'), findsOneWidget);
     },
   );
 }

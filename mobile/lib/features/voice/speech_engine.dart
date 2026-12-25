@@ -39,18 +39,75 @@ abstract interface class SpeechOutput {
   Future<void> stop();
 }
 
+/// One listen call. The plugin is an app-wide singleton, so its callbacks reach
+/// a capture only while that capture is the current one of its owner.
+class _SpeechCapture {
+  _SpeechCapture({
+    required this.onResult,
+    required this.onEndedWithoutSpeech,
+    required this.onError,
+  });
+
+  final void Function(SpeechCaptureUpdate update) onResult;
+  final void Function() onEndedWithoutSpeech;
+  final void Function(String koreanError) onError;
+  bool _ended = false;
+  String _latestWords = '';
+
+  void handleResult(SpeechRecognitionResult result) {
+    if (_ended) return;
+    _latestWords = result.recognizedWords;
+    _ended = result.finalResult;
+    onResult(
+      SpeechCaptureUpdate(
+        text: result.recognizedWords,
+        isFinal: result.finalResult,
+      ),
+    );
+  }
+
+  void handleStatus(String status) {
+    if (status == SpeechToText.doneStatus) _endWithLatestWords();
+  }
+
+  void handleError(SpeechRecognitionError error) {
+    final code = error.errorMsg.toLowerCase();
+    if (code.contains('no_match') || code.contains('speech_timeout')) {
+      _endWithLatestWords();
+    } else {
+      fail('음성 인식 중 오류가 발생했습니다.');
+    }
+  }
+
+  void fail(String koreanError) {
+    if (_ended) return;
+    _ended = true;
+    onError(koreanError);
+  }
+
+  void _endWithLatestWords() {
+    if (_ended) return;
+    _ended = true;
+    if (_latestWords.trim().isEmpty) {
+      onEndedWithoutSpeech();
+    } else {
+      onResult(SpeechCaptureUpdate(text: _latestWords, isFinal: true));
+    }
+  }
+}
+
 class PlatformSpeechInput implements SpeechInput {
   PlatformSpeechInput([SpeechToText? plugin])
     : _speech = plugin ?? SpeechToText();
 
   final SpeechToText _speech;
-  bool _initialized = false;
-  bool _active = false;
-  bool _deliveredFinal = false;
-  String _latestWords = '';
-  void Function(SpeechCaptureUpdate update)? _onResult;
-  void Function()? _onEndedWithoutSpeech;
-  void Function(String koreanError)? _onError;
+  _SpeechCapture? _capture;
+  SpeechStatusListener? _boundListener;
+
+  /// False once another input (a newer screen) has taken the plugin over.
+  bool get _ownsPlugin =>
+      _boundListener != null &&
+      identical(_speech.statusListener, _boundListener);
 
   @override
   Future<bool> startListening({
@@ -59,28 +116,43 @@ class PlatformSpeechInput implements SpeechInput {
     required void Function() onEndedWithoutSpeech,
     required void Function(String koreanError) onError,
   }) async {
-    _onResult = onResult;
-    _onEndedWithoutSpeech = onEndedWithoutSpeech;
-    _onError = onError;
-    _deliveredFinal = false;
-    _latestWords = '';
+    final capture = _SpeechCapture(
+      onResult: onResult,
+      onEndedWithoutSpeech: onEndedWithoutSpeech,
+      onError: onError,
+    );
+    _capture = capture;
+    bool isCurrent() => identical(_capture, capture);
 
-    if (!_initialized) {
-      _initialized = await _speech.initialize(
-        onStatus: _handleStatus,
-        onError: _handleError,
-      );
-    }
-    if (!_initialized) {
-      _active = false;
-      onError('음성 인식 권한을 확인해 주세요.');
-      return false;
-    }
-
-    _active = true;
     try {
+      final available = await _speech.initialize();
+      if (!isCurrent()) return false;
+      if (!available) {
+        capture.fail('음성 인식 권한을 확인해 주세요.');
+        return false;
+      }
+      if (_speech.isListening) {
+        _speech.statusListener = null;
+        _speech.errorListener = null;
+        await _speech.cancel();
+        if (!isCurrent()) return false;
+      }
+
+      // initialize() ignores listeners after its first success, so bind them
+      // here on every start.
+      void onStatus(String status) {
+        if (isCurrent()) capture.handleStatus(status);
+      }
+
+      _boundListener = onStatus;
+      _speech.statusListener = onStatus;
+      _speech.errorListener = (error) {
+        if (isCurrent()) capture.handleError(error);
+      };
       await _speech.listen(
-        onResult: _handleResult,
+        onResult: (result) {
+          if (isCurrent()) capture.handleResult(result);
+        },
         listenOptions: SpeechListenOptions(
           localeId: localeId,
           partialResults: true,
@@ -89,77 +161,22 @@ class PlatformSpeechInput implements SpeechInput {
           cancelOnError: true,
         ),
       );
-      return true;
+      return isCurrent();
     } on Object {
-      _active = false;
-      onError('음성 인식을 시작하지 못했습니다.');
+      if (isCurrent()) capture.fail('음성 인식을 시작하지 못했습니다.');
       return false;
     }
   }
 
-  void _handleResult(SpeechRecognitionResult result) {
-    if (!_active) return;
-    _latestWords = result.recognizedWords;
-    if (result.finalResult) {
-      _deliveredFinal = true;
-      _active = false;
-    }
-    _onResult?.call(
-      SpeechCaptureUpdate(
-        text: result.recognizedWords,
-        isFinal: result.finalResult,
-      ),
-    );
-  }
-
-  void _handleStatus(String status) {
-    if (!_active) return;
-    if (status == SpeechToText.doneStatus || status == 'doneNoResult') {
-      _active = false;
-      if (_deliveredFinal) return;
-      _deliveredFinal = true;
-      if (_latestWords.trim().isNotEmpty) {
-        _onResult?.call(
-          SpeechCaptureUpdate(text: _latestWords, isFinal: true),
-        );
-      } else {
-        _onEndedWithoutSpeech?.call();
-      }
-    }
-  }
-
-  void _handleError(SpeechRecognitionError error) {
-    if (!_active) return;
-    _active = false;
-    final code = error.errorMsg.toLowerCase();
-    if (code.contains('no_match') || code.contains('speech_timeout')) {
-      if (_latestWords.trim().isNotEmpty && !_deliveredFinal) {
-        _deliveredFinal = true;
-        _onResult?.call(
-          SpeechCaptureUpdate(text: _latestWords, isFinal: true),
-        );
-      } else {
-        _onEndedWithoutSpeech?.call();
-      }
-      return;
-    }
-    _onError?.call('음성 인식 중 오류가 발생했습니다.');
-  }
-
   @override
   Future<void> stopListening() async {
-    if (!_initialized) return;
-    await _speech.stop();
+    if (_ownsPlugin) await _speech.stop();
   }
 
   @override
   Future<void> cancelListening() async {
-    _active = false;
-    _onResult = null;
-    _onEndedWithoutSpeech = null;
-    _onError = null;
-    if (!_initialized) return;
-    await _speech.cancel();
+    _capture = null;
+    if (_ownsPlugin) await _speech.cancel();
   }
 }
 

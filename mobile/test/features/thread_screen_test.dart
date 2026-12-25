@@ -180,6 +180,10 @@ void main() {
       expect(find.byKey(const Key('image_thumbnail_$imageSha')), findsOneWidget);
       expect(find.text('파일 없음 (삭제됨.log)'), findsOneWidget);
 
+      // Nothing, the video included, downloads or opens before a tap.
+      expect(client.downloadedShas, isEmpty);
+      expect(opener.openedFiles, isEmpty);
+
       // Tap file token downloads to cache and calls opener.
       final imageToken = find.byKey(const Key('file_token_$imageSha'));
       await tester.scrollUntilVisible(
@@ -250,6 +254,18 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('추가 확인 완료했습니다.'), findsOneWidget);
+
+      final videoToken = find.byKey(const Key('file_token_$videoSha'));
+      await tester.scrollUntilVisible(
+        videoToken,
+        -150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(client.downloadedShas, isNot(contains(videoSha)));
+      await tester.tap(videoToken);
+      await tester.pumpAndSettle();
+      expect(opener.openedFiles.last.$2, 'video/mp4');
     },
   );
 }

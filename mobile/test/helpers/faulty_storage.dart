@@ -7,6 +7,7 @@ class FaultyStorage extends FlutterSecureStorage {
   int status = -25308;
   bool ignoreDeletes = false;
   bool throwOnDelete = false;
+  bool throwOnWrite = false;
   final deletes = <String>[];
 
   PlatformException get failure => PlatformException(
@@ -39,6 +40,7 @@ class FaultyStorage extends FlutterSecureStorage {
     Object? mOptions,
     Object? wOptions,
   }) async {
+    if (throwOnWrite) throw failure;
     if (value != null) values[key] = value;
   }
 

@@ -22,6 +22,8 @@ class Composer extends StatefulWidget {
     this.filePicker,
     this.speechInput,
     this.voiceController,
+    this.onToggleVoiceConversation,
+    this.onSendingChanged,
     this.initialAttachments = const <BlobMetadata>[],
   });
 
@@ -32,6 +34,8 @@ class Composer extends StatefulWidget {
   final ComposerFilePicker? filePicker;
   final SpeechInput? speechInput;
   final VoiceConversationController? voiceController;
+  final VoidCallback? onToggleVoiceConversation;
+  final ValueChanged<bool>? onSendingChanged;
   final List<BlobMetadata> initialAttachments;
 
   @override
@@ -60,7 +64,27 @@ class _ComposerState extends State<Composer> {
     super.initState();
     _filePicker = widget.filePicker ?? PlatformComposerFilePicker();
     _speechInput = widget.speechInput ?? PlatformSpeechInput();
+    widget.voiceController?.addListener(_handleVoiceChange);
   }
+
+  void _handleVoiceChange() {
+    setState(() {
+      // The conversation takes over the microphone from dictation.
+      if (widget.voiceController!.isActive) {
+        _dictating = false;
+        _dictationPreview = '';
+      }
+    });
+  }
+
+  ComposerDraftController _createDraft() => ComposerDraftController(
+    apiClient: _resolvedClient,
+    space: widget.space,
+    thread: widget.thread,
+    onSendStateChanged: () {
+      if (mounted) setState(() {});
+    },
+  );
 
   bool _draftInitialized = false;
 
@@ -68,11 +92,7 @@ class _ComposerState extends State<Composer> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!_draftInitialized) {
-      _draft = ComposerDraftController(
-        apiClient: _resolvedClient,
-        space: widget.space,
-        thread: widget.thread,
-      );
+      _draft = _createDraft();
       for (final blob in widget.initialAttachments) {
         _draft.addUploadedBlob(blob);
       }
@@ -83,12 +103,13 @@ class _ComposerState extends State<Composer> {
   @override
   void didUpdateWidget(covariant Composer oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.voiceController != widget.voiceController) {
+      oldWidget.voiceController?.removeListener(_handleVoiceChange);
+      widget.voiceController?.addListener(_handleVoiceChange);
+    }
     if (oldWidget.space != widget.space) {
-      _draft = ComposerDraftController(
-        apiClient: _resolvedClient,
-        space: widget.space,
-        thread: widget.thread,
-      );
+      _draft.cancelSend();
+      _draft = _createDraft();
       _textController.clear();
     } else if (oldWidget.thread != widget.thread && widget.thread != null) {
       _draft.thread = widget.thread;
@@ -97,6 +118,8 @@ class _ComposerState extends State<Composer> {
 
   @override
   void dispose() {
+    widget.voiceController?.removeListener(_handleVoiceChange);
+    _draft.cancelSend();
     if (_dictating) {
       unawaited(_speechInput.cancelListening());
     }
@@ -270,34 +293,20 @@ class _ComposerState extends State<Composer> {
     }
   }
 
-  Future<void> _startVoiceConversation() async {
-    final vc = widget.voiceController;
-    if (vc == null) return;
-    if (_dictating) {
-      await _speechInput.cancelListening();
-      setState(() {
-        _dictating = false;
-        _dictationPreview = '';
-      });
-    }
-    if (vc.isActive) {
-      await vc.endConversation();
-      return;
-    }
-    final settings = _resolvedClient.settingsStore.load();
-    await vc.start(
-      threadId: _draft.thread ?? widget.thread,
-      localeId: settings.speechLocale,
-      autoSend: settings.autoSendOnSpeechPause,
-      readRepliesAloud: settings.readRepliesAloud,
-    );
-  }
+  // Until a new conversation has its thread, only one of typing and voice may
+  // send, otherwise each would create a thread of its own.
+  bool get _canSend =>
+      _draft.canSubmit &&
+      !_dictating &&
+      !(_draft.thread == null && widget.voiceController?.isActive == true);
 
   Future<void> _handleSend() async {
-    if (!_draft.canSubmit || _dictating) return;
+    if (!_canSend) return;
+    final submission = _draft.submit();
     setState(() {});
+    widget.onSendingChanged?.call(true);
     try {
-      final res = await _draft.submit();
+      final res = await submission;
       if (!mounted) return;
       _textController.clear();
       setState(() {});
@@ -306,6 +315,8 @@ class _ComposerState extends State<Composer> {
       if (mounted) {
         setState(() {});
       }
+    } finally {
+      if (mounted) widget.onSendingChanged?.call(false);
     }
   }
 
@@ -337,7 +348,7 @@ class _ComposerState extends State<Composer> {
     final scheme = theme.colorScheme;
     final voiceCtrl = widget.voiceController;
     final attachments = _numberedAttachments();
-    final canSend = _draft.canSubmit && !_dictating;
+    final canSend = _canSend;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -353,6 +364,32 @@ class _ComposerState extends State<Composer> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (_draft.waitingForConnection)
+                Padding(
+                  padding: const EdgeInsets.only(left: 6, bottom: 6),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.cloud_off_outlined,
+                        size: 16,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '전송 대기 중',
+                          key: const Key('composer_waiting_text'),
+                          style: theme.textTheme.labelMedium,
+                        ),
+                      ),
+                      TextButton(
+                        key: const Key('composer_retry_button'),
+                        onPressed: _draft.retryNow,
+                        child: const Text('다시 보내기'),
+                      ),
+                    ],
+                  ),
+                ),
               if (_draft.errorMessage != null)
                 Padding(
                   padding: const EdgeInsets.only(left: 6, right: 6, bottom: 6),
@@ -465,7 +502,7 @@ class _ComposerState extends State<Composer> {
                           tooltip: active ? '음성 대화 끝내기' : '대화 모드',
                           onPressed: _draft.sending
                               ? null
-                              : _startVoiceConversation,
+                              : widget.onToggleVoiceConversation,
                           icon: Icon(
                             active
                                 ? Icons.record_voice_over

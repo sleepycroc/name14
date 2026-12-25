@@ -62,6 +62,13 @@ class FakeChatApiClient extends BridgeApiClient {
   Map<String, dynamic> pushConfig = const <String, dynamic>{};
   final List<(String provider, String token)> postedPushTokens =
       <(String, String)>[];
+  final StreamController<void> connectionBus =
+      StreamController<void>.broadcast();
+  final List<String> downloadedShas = <String>[];
+  final Map<String, String> _threadByIdempotencyKey = <String, String>{};
+
+  Iterable<RecordedAppCall> get sends =>
+      calls.where((c) => c.method == 'threads.send');
 
   Object? nextSendError;
   Directory? tempCacheDir;
@@ -98,6 +105,9 @@ class FakeChatApiClient extends BridgeApiClient {
 
   @override
   Stream<BridgeEvent> get events => eventBus.stream;
+
+  @override
+  Stream<void> get connectionRestored => connectionBus.stream;
 
   void emitEvent(BridgeEvent event) {
     eventBus.add(event);
@@ -179,8 +189,13 @@ class FakeChatApiClient extends BridgeApiClient {
       if (err is Exception) throw err;
       throw StateError('$err');
     }
-    final threadId = (params['thread'] as String?) ?? 'NEW_THREAD_1';
     final msgId = params['idempotencyKey'] as String;
+    final threadId =
+        (params['thread'] as String?) ??
+        _threadByIdempotencyKey.putIfAbsent(
+          msgId,
+          () => 'NEW_THREAD_${_threadByIdempotencyKey.length + 1}',
+        );
     return <String, dynamic>{
       'threadId': threadId,
       'messageId': msgId,
@@ -213,12 +228,14 @@ class FakeChatApiClient extends BridgeApiClient {
 
   @override
   Future<File> downloadBlobToCache(BlobMetadata blob) async {
+    downloadedShas.add(blob.sha256);
     return File('/tmp/name14_fake_cache_${blob.sha256}_${blob.name}');
   }
 
   @override
   void dispose() {
     unawaited(eventBus.close());
+    unawaited(connectionBus.close());
     final dir = tempCacheDir;
     if (dir != null && dir.existsSync()) {
       dir.deleteSync(recursive: true);
