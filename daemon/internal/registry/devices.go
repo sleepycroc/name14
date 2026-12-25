@@ -115,17 +115,13 @@ func (r *Registry) Revoke(ctx context.Context, id DeviceID, v Revocation) error 
 }
 
 func (r *Registry) deviceChange(ctx context.Context, change func(*sql.Tx) error) error {
-	err := r.Transaction(ctx, func(tx *sql.Tx) error {
+	return r.Commit(ctx, func(tx *sql.Tx) error {
 		if err := change(tx); err != nil {
 			return err
 		}
 		_, err := insertEvent(tx, Control("devices.changed", 0), r.clock.Now())
 		return err
 	})
-	if err == nil {
-		r.signal()
-	}
-	return err
 }
 
 type PushToken struct {

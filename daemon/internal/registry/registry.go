@@ -122,6 +122,15 @@ func closeRows(rows *sql.Rows) {
 	}
 }
 
+// Commit runs a transaction and wakes everyone waiting on Changes.
+func (r *Registry) Commit(ctx context.Context, fn func(*sql.Tx) error) error {
+	if err := r.Transaction(ctx, fn); err != nil {
+		return err
+	}
+	r.signal()
+	return nil
+}
+
 func (r *Registry) Transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {

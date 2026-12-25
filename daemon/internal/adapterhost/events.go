@@ -99,7 +99,7 @@ func (a *adapter) reconcile(ctx context.Context, space string) error {
 	// Even an empty first list establishes a baseline. Newly created threads
 	// finished while offline must notify on the next ready.
 	first := false
-	err = a.cfg.Registry.Transaction(ctx, func(tx *sql.Tx) error {
+	err = a.cfg.Registry.Commit(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO chat_baselines VALUES(?,?)", a.ID, space)
 		if err != nil {
 			return err

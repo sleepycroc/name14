@@ -129,16 +129,16 @@ func fakePush(t *testing.T, home string) (<-chan alert, *atomic.Int32) {
 func awaitProfile(t *testing.T, ctx context.Context, db *registry.Registry) {
 	t.Helper()
 	// Wait for the real watch's initial snapshot, not an arbitrary startup delay.
-	tick := time.NewTicker(25 * time.Millisecond)
-	defer tick.Stop()
 	for {
+		// Before the read, so a snapshot committed in between still wakes this.
+		changed := db.Changes()
 		var ready bool
 		check(t, db.DB().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM chat_baselines WHERE app='dori-dock' AND space='t')").Scan(&ready))
 		if ready {
 			return
 		}
 		select {
-		case <-tick.C:
+		case <-changed:
 		case <-ctx.Done():
 			t.Fatal("no ready snapshot")
 		}
