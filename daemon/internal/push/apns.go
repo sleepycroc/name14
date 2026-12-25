@@ -77,7 +77,7 @@ func (s *apnsSender) send(ctx context.Context, deviceToken string, n Notificatio
 	}
 	// The status alone still identifies the failure when the body is not Apple's JSON.
 	_ = json.Unmarshal(body, &failure)
-	if status == http.StatusGone || failure.Reason == "BadDeviceToken" {
+	if status == http.StatusGone || failure.Reason == "BadDeviceToken" || failure.Reason == "Unregistered" {
 		return fmt.Errorf("%w: status %d %s", errTokenGone, status, failure.Reason)
 	}
 	return fmt.Errorf("status %d %s", status, failure.Reason)

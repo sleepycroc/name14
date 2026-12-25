@@ -132,10 +132,13 @@ func TestOnlyDeadTokensAreRemoved(t *testing.T) {
 	}{
 		"APNs 410":                {iphone, reply{status: 410, body: `{"reason":"Unregistered"}`}, true},
 		"APNs BadDeviceToken":     {iphone, reply{status: 400, body: `{"reason":"BadDeviceToken"}`}, true},
+		"APNs Unregistered":       {iphone, reply{status: 400, body: `{"reason":"Unregistered"}`}, true},
+		"APNs wrong route":        {iphone, reply{status: 404, body: "404 page not found\n"}, false},
 		"APNs other bad request":  {iphone, reply{status: 400, body: `{"reason":"BadTopic"}`}, false},
 		"APNs unavailable":        {iphone, reply{status: 503, body: `down`}, false},
-		"FCM UNREGISTERED":        {android, reply{status: 400, body: unregistered}, true},
-		"FCM 404 without details": {android, reply{status: 404, body: `not json`}, true},
+		"FCM UNREGISTERED":        {android, reply{status: 404, body: unregistered}, true},
+		"FCM wrong route":         {android, reply{status: 404, body: "404 page not found\n"}, false},
+		"FCM 404 without details": {android, reply{status: 404, body: `{"error":{"status":"NOT_FOUND"}}`}, false},
 		"FCM invalid argument":    {android, reply{status: 400, body: `{"error":{"status":"INVALID_ARGUMENT"}}`}, false},
 		"FCM unavailable":         {android, reply{status: 503, body: `down`}, false},
 	} {

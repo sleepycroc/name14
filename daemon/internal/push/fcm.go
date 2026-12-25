@@ -83,7 +83,8 @@ func (s *fcmSender) send(ctx context.Context, deviceToken string, n Notification
 		return nil
 	}
 	code := fcmErrorCode(body)
-	if status == http.StatusNotFound || code == "UNREGISTERED" {
+	// A bare 404 can also mean a wrong URL or project, which says nothing about the token.
+	if code == "UNREGISTERED" {
 		return fmt.Errorf("%w: status %d %s", errTokenGone, status, code)
 	}
 	return fmt.Errorf("status %d %s", status, code)
