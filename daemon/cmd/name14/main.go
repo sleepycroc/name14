@@ -33,6 +33,8 @@ func run(args []string) error {
 	}
 	var q admin.Request
 	switch {
+	case len(args) >= 2 && args[0] == "install-adapter" && args[1] == "dori-dock":
+		return installAdapter(args[2:])
 	case len(args) == 1 && args[0] == "status":
 		q.Method = "status"
 	case len(args) == 1 && args[0] == "devices":
@@ -44,7 +46,7 @@ func run(args []string) error {
 		q.Method = "pair"
 		q.Params.Dev = len(args) == 2
 	default:
-		return fmt.Errorf("usage: name14 pair [--dev] | devices [revoke <id-or-prefix>] | status\n       %s\n       %s", installUsage, uninstallUsage)
+		return fmt.Errorf("usage: name14 pair [--dev] | devices [revoke <id-or-prefix>] | status\n       %s\n       %s\n       name14 install-adapter dori-dock [--bin PATH] [--dori-dock-home PATH]", installUsage, uninstallUsage)
 	}
 	home, err := registry.Home()
 	if err != nil {

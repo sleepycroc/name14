@@ -5,7 +5,7 @@
     "space": "work",
     "text": "배포 상태 확인해줘",
     "source": "voice",
-    "attachments": [],
+    "attachmentPaths": ["/outbox/7d1f0c3e-52a4-4b8e-9c61-0a2f5e8b7d34/0-screen.png"],
     "idempotencyKey": "7d1f0c3e-52a4-4b8e-9c61-0a2f5e8b7d34"
   }
 }

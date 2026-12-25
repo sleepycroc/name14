@@ -1,0 +1,89 @@
+import 'package:shared_preferences/shared_preferences.dart';
+
+class AppSettings {
+  const AppSettings({
+    this.speechLocale = 'ko-KR',
+    this.readRepliesAloud = true,
+    this.autoSendOnSpeechPause = true,
+  });
+
+  final String speechLocale;
+  final bool readRepliesAloud;
+  final bool autoSendOnSpeechPause;
+
+  AppSettings copyWith({
+    String? speechLocale,
+    bool? readRepliesAloud,
+    bool? autoSendOnSpeechPause,
+  }) {
+    return AppSettings(
+      speechLocale: speechLocale ?? this.speechLocale,
+      readRepliesAloud: readRepliesAloud ?? this.readRepliesAloud,
+      autoSendOnSpeechPause:
+          autoSendOnSpeechPause ?? this.autoSendOnSpeechPause,
+    );
+  }
+}
+
+class AppSettingsStore {
+  const AppSettingsStore(this._prefs);
+
+  static const String speechLocaleKey = 'name14.settings.speech_locale';
+  static const String readRepliesAloudKey =
+      'name14.settings.read_replies_aloud';
+  static const String autoSendOnSpeechPauseKey =
+      'name14.settings.auto_send_on_speech_pause';
+  static const String lastEventSeqPrefix = 'name14.events.last_seq.';
+  static const String selectedSpaceKey = 'name14.chat.selected_space';
+  static const unpairedKey = 'name14.unpaired';
+
+  final SharedPreferences _prefs;
+
+  // Remains readable even if secure storage is unavailable during revocation.
+  String? get unpairedDeviceId => _prefs.getString(unpairedKey);
+
+  Future<bool> markUnpaired(String deviceId) =>
+      _prefs.setString(unpairedKey, deviceId);
+
+  Future<bool> clearUnpairedMarker() => _prefs.remove(unpairedKey);
+
+  AppSettings load() {
+    return AppSettings(
+      speechLocale: _prefs.getString(speechLocaleKey) ?? 'ko-KR',
+      readRepliesAloud: _prefs.getBool(readRepliesAloudKey) ?? true,
+      autoSendOnSpeechPause: _prefs.getBool(autoSendOnSpeechPauseKey) ?? true,
+    );
+  }
+
+  Future<void> setSpeechLocale(String locale) async {
+    await _prefs.setString(speechLocaleKey, locale);
+  }
+
+  Future<void> setReadRepliesAloud(bool enabled) async {
+    await _prefs.setBool(readRepliesAloudKey, enabled);
+  }
+
+  Future<void> setAutoSendOnSpeechPause(bool enabled) async {
+    await _prefs.setBool(autoSendOnSpeechPauseKey, enabled);
+  }
+
+  int loadLastEventSeq(String deviceId) {
+    return _prefs.getInt('$lastEventSeqPrefix$deviceId') ?? 0;
+  }
+
+  Future<void> saveLastEventSeq(String deviceId, int seq) async {
+    if (!await _prefs.setInt('$lastEventSeqPrefix$deviceId', seq)) {
+      throw StateError('Failed to save event cursor');
+    }
+  }
+
+  Future<void> clearLastEventSeq(String deviceId) async {
+    await _prefs.remove('$lastEventSeqPrefix$deviceId');
+  }
+
+  String? loadSelectedSpace() => _prefs.getString(selectedSpaceKey);
+
+  Future<void> saveSelectedSpace(String spaceId) async {
+    await _prefs.setString(selectedSpaceKey, spaceId);
+  }
+}

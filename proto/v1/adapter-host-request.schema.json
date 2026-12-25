@@ -12,6 +12,9 @@
     "params": {
       "type": "object",
       "properties": {
+        "callId": { "$ref": "common.schema.json#/$defs/rpcId" },
+        "space": { "type": "string", "minLength": 1 },
+        "thread": { "type": "string", "minLength": 1 },
         "path": {
           "type": "string",
           "pattern": "^/"
@@ -19,6 +22,10 @@
       },
       "required": [
         "path"
+      ],
+      "oneOf": [
+        { "required": ["callId"], "not": { "anyOf": [{"required":["space"]}, {"required":["thread"]}] } },
+        { "required": ["space", "thread"], "not": { "required": ["callId"] } }
       ],
       "additionalProperties": false
     }
