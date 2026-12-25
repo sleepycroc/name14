@@ -60,7 +60,31 @@ func (s *Store) download(w http.ResponseWriter, r *http.Request) {
 	header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": blob.Name}))
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("ETag", `"`+blob.SHA256+`"`)
-	http.ServeContent(w, r, "", time.Time{}, file)
+	http.ServeContent(&rangeErrorWriter{ResponseWriter: w}, r, "", time.Time{}, file)
+}
+
+// rangeErrorWriter replaces the plain-text body http.ServeContent sends for a bad Range
+// with the contract's error body. It keeps the Content-Range that reports the size.
+type rangeErrorWriter struct {
+	http.ResponseWriter
+	rejected bool
+}
+
+func (w *rangeErrorWriter) WriteHeader(status int) {
+	if status != http.StatusRequestedRangeNotSatisfiable {
+		w.ResponseWriter.WriteHeader(status)
+		return
+	}
+	w.rejected = true
+	w.Header().Del("Content-Disposition")
+	writeError(w.ResponseWriter, status, "bad_request")
+}
+
+func (w *rangeErrorWriter) Write(p []byte) (int, error) {
+	if w.rejected {
+		return len(p), nil
+	}
+	return w.ResponseWriter.Write(p)
 }
 
 func writeFailure(w http.ResponseWriter, r *http.Request, err error) {

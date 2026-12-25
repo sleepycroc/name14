@@ -76,6 +76,30 @@ func TestRequestsFailWithContractErrors(t *testing.T) {
 	}
 }
 
+func TestRejectedRangesReturnContractErrors(t *testing.T) {
+	server, store := serve(t)
+	stored := mustPut(t, store, "0123456789", "digits.txt")
+
+	tests := []struct{ name, requested, contentRange string }{
+		{"malformed", "bytes=bad", ""},
+		{"unsatisfiable", "bytes=10-", "bytes */10"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			status, header, body := send(t, server, http.MethodGet, "/v1/blobs/"+stored.SHA256, nil,
+				http.Header{"Authorization": {validToken}, "Range": {test.requested}})
+
+			assertError(t, status, body, http.StatusRequestedRangeNotSatisfiable, "bad_request")
+			if got := header.Get("Content-Type"); got != "application/json" {
+				t.Errorf("Content-Type = %q, want application/json", got)
+			}
+			if got := header.Get("Content-Range"); got != test.contentRange {
+				t.Errorf("Content-Range = %q, want %q", got, test.contentRange)
+			}
+		})
+	}
+}
+
 // The handler is called directly here: over a socket the server may close the connection
 // while the client is still sending, which would race with reading the response.
 func TestUploadOverTheLimitIsRejected(t *testing.T) {
