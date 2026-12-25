@@ -4,8 +4,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
-import '../../core/events.dart';
 import '../../core/pairing_state.dart';
+import 'disconnect_self.dart';
 
 class DevicesScreen extends StatefulWidget {
   const DevicesScreen({super.key, required this.apiClient});
@@ -21,16 +21,13 @@ class _DevicesScreenState extends State<DevicesScreen> {
   String? _errorMessage;
   bool _loading = true;
   String? _revokingDeviceId;
-  StreamSubscription<BridgeEvent>? _eventsSub;
+  StreamSubscription<List<DeviceInfo>>? _eventsSub;
+  int _revision = 0;
 
   @override
   void initState() {
     super.initState();
-    _eventsSub = widget.apiClient.events.listen((event) {
-      if (event.type == 'devices.changed' || event.type == 'resync') {
-        unawaited(_loadDevices(silent: true));
-      }
-    });
+    _eventsSub = widget.apiClient.deviceUpdates.listen(_showDevices);
     unawaited(_loadDevices());
   }
 
@@ -40,7 +37,17 @@ class _DevicesScreenState extends State<DevicesScreen> {
     super.dispose();
   }
 
+  void _showDevices(List<DeviceInfo> devices) {
+    _revision++;
+    setState(() {
+      _devices = devices;
+      _loading = false;
+      _errorMessage = null;
+    });
+  }
+
   Future<void> _loadDevices({bool silent = false}) async {
+    final revision = ++_revision;
     if (!silent && mounted) {
       setState(() {
         _loading = true;
@@ -50,16 +57,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
     try {
       final list = await widget.apiClient.listDevices();
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _devices = list;
-        _loading = false;
-        _errorMessage = null;
-      });
+      if (mounted && revision == _revision) _showDevices(list);
     } on BridgeApiException catch (e) {
-      if (!mounted) {
+      if (!mounted || revision != _revision) {
         return;
       }
       setState(() {
@@ -67,7 +67,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
         _errorMessage = e.koreanMessage;
       });
     } on BridgeNetworkException catch (e) {
-      if (!mounted) {
+      if (!mounted || revision != _revision) {
         return;
       }
       setState(() {
@@ -75,7 +75,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
         _errorMessage = e.koreanMessage;
       });
     } on Object {
-      if (!mounted) {
+      if (!mounted || revision != _revision) {
         return;
       }
       setState(() {
@@ -123,29 +123,23 @@ class _DevicesScreenState extends State<DevicesScreen> {
     });
 
     try {
-      await widget.apiClient.revokeDevice(
-        device.id,
-        isCurrent: device.current,
-      );
-      if (!mounted) {
-        return;
-      }
-      if (device.current) {
-        Navigator.of(context).popUntil((route) => route.isFirst);
-        return;
-      }
+      await widget.apiClient.revokeDevice(device.id, isCurrent: device.current);
+      if (!mounted || device.current) return;
       await _loadDevices(silent: true);
     } on BridgeApiException catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.koreanMessage)),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.koreanMessage)));
       }
     } on BridgeNetworkException catch (e) {
+      if (mounted && device.current) {
+        setState(() => _revokingDeviceId = null);
+        await confirmLocalErase(context, widget.apiClient);
+        return;
+      }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.koreanMessage)),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.koreanMessage)));
       }
     } finally {
       if (mounted) {

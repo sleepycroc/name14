@@ -67,9 +67,6 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
       _lastPhase = currentPhase;
       _navigatorKey.currentState?.popUntil((route) => route.isFirst);
     }
-    if (mounted) {
-      setState(() {});
-    }
   }
 
   ThemeData _buildTheme(Brightness brightness) {
@@ -90,7 +87,35 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
     );
   }
 
+  Widget _storageRetry() {
+    final client = widget.apiClient;
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  client.unpairedNotice ?? '저장된 연결 정보를 읽지 못했어요.',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                OutlinedButton(
+                  onPressed: () => client.initialize(),
+                  child: const Text('다시 시도'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildRootScreen() {
+    if (widget.apiClient.cleanupPending) return _storageRetry();
     final override = widget.initialRouteOverride;
     if (override == Name14App.routeSettings) {
       return SettingsScreen(apiClient: widget.apiClient);
@@ -103,6 +128,7 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
     }
 
     return switch (widget.apiClient.phase) {
+      BridgeConnectionPhase.storageError => _storageRetry(),
       BridgeConnectionPhase.initializing => const Scaffold(
         body: Center(child: CircularProgressIndicator()),
       ),
@@ -131,7 +157,10 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
       ),
       _ => MaterialPageRoute<void>(
         settings: settings,
-        builder: (_) => _buildRootScreen(),
+        builder: (_) => ListenableBuilder(
+          listenable: widget.apiClient,
+          builder: (_, _) => _buildRootScreen(),
+        ),
       ),
     };
   }

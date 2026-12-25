@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../core/settings_store.dart';
+import '../devices/disconnect_self.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -73,9 +74,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (dialogContext) {
         return AlertDialog(
           title: const Text('이 기기 연결 끊기'),
-          content: const Text(
-            '이 기기의 연결을 끊을까요? 저장된 인증 키와 캐시된 파일이 삭제됩니다.',
-          ),
+          content: const Text('이 기기의 연결을 끊을까요? 저장된 인증 키와 캐시된 파일이 삭제됩니다.'),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -97,43 +96,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (confirmed != true || !mounted) {
       return;
     }
+    final pairing = widget.apiClient.pairing;
+    if (pairing == null) return;
 
     setState(() {
       _disconnecting = true;
     });
 
     try {
-      final pairing = widget.apiClient.pairing;
-      if (pairing != null) {
-        await widget.apiClient.revokeDevice(
-          pairing.deviceId,
-          isCurrent: true,
-        );
-      } else {
-        await widget.apiClient.transitionToUnpaired();
-      }
-      if (mounted) {
-        Navigator.of(context).popUntil((route) => route.isFirst);
-      }
+      await widget.apiClient.revokeDevice(pairing.deviceId, isCurrent: true);
     } on BridgeNetworkException {
-      // Even when offline, allow local unpair if server cannot be reached?
-      // No: wis Must-not-happen says disconnecting on one side must disallow the other side;
-      // show network error so the user knows the Mac wasn't notified yet.
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Mac에 연결할 수 없어 연결 해제를 완료하지 못했습니다.'),
-          ),
-        );
-      }
-    } on BridgeApiException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.koreanMessage)),
-        );
-      }
+      if (!mounted) return;
+      setState(() => _disconnecting = false);
+      await confirmLocalErase(context, widget.apiClient);
     } finally {
-      if (mounted) {
+      if (mounted && _disconnecting) {
         setState(() {
           _disconnecting = false;
         });
@@ -154,9 +131,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final pairing = widget.apiClient.pairing;
-    final currentLocale = SettingsScreen.supportedSpeechLocales.any(
-      (entry) => entry.$1 == _settings.speechLocale,
-    )
+    final currentLocale =
+        SettingsScreen.supportedSpeechLocales.any(
+          (entry) => entry.$1 == _settings.speechLocale,
+        )
         ? _settings.speechLocale
         : 'ko-KR';
 

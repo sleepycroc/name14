@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:name14/core/api_client.dart';
 import 'package:name14/core/events.dart';
@@ -13,6 +14,7 @@ import 'package:name14/core/pairing_state.dart';
 import 'package:name14/core/settings_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/faulty_storage.dart';
 import '../helpers/test_tls_server.dart';
 
 class _FakeBridgeDaemon {
@@ -25,6 +27,8 @@ class _FakeBridgeDaemon {
   int sessionCalls = 0;
   int devicesCalls = 0;
   int deleteSelfCalls = 0;
+  int deleteStatus = 204;
+  bool failRefresh = false;
   Map<String, dynamic>? lastPairBody;
   Map<String, dynamic>? lastAppCallBody;
   Map<String, dynamic>? lastPushTokenBody;
@@ -71,7 +75,7 @@ class _FakeBridgeDaemon {
 
     if (req.method == 'POST' && path == '/v1/session') {
       sessionCalls += 1;
-      if (authOutcome == 'revoked' || authOutcome == 'expired') {
+      if (authOutcome != 'active') {
         _writeJson(req, 401, <String, dynamic>{'error': authOutcome});
         return;
       }
@@ -104,6 +108,10 @@ class _FakeBridgeDaemon {
 
     if (req.method == 'GET' && path == '/v1/devices') {
       devicesCalls += 1;
+      if (failRefresh) {
+        _writeJson(req, 502, {'error': 'app_error'});
+        return;
+      }
       _writeJson(req, 200, <Map<String, dynamic>>[
         <String, dynamic>{
           'id': 'dev_test_01',
@@ -120,7 +128,7 @@ class _FakeBridgeDaemon {
 
     if (req.method == 'DELETE' && path == '/v1/devices/self') {
       deleteSelfCalls += 1;
-      req.response.statusCode = 204;
+      req.response.statusCode = deleteStatus;
       await req.response.close();
       return;
     }
@@ -225,7 +233,7 @@ void main() {
   });
 
   Future<BridgeApiClient> createClient({
-    required InMemorySecureStore secureStore,
+    required KeyValueSecureStore secureStore,
     List<Duration>? backoff,
   }) async {
     final prefs = await SharedPreferences.getInstance();
@@ -239,114 +247,323 @@ void main() {
     );
   }
 
+  Future<BridgeApiClient> register(KeyValueSecureStore store) async {
+    final client = await createClient(secureStore: store);
+    addTearDown(client.dispose);
+    await client.pair(
+      PairSubmission(
+        link: PairingLink.parse(
+          'name14://pair?v=1&h=127.0.0.1&p=${daemon.port}'
+          '&fp=${daemon.cert.fingerprintHex}&c=$validCode&n=Mac',
+        ),
+        deviceName: 'Phone',
+        platform: 'ios',
+        retention: RetentionPolicy.forever,
+      ),
+      connectEvents: false,
+    );
+    return client;
+  }
+
   test(
-    'fails over across hosts, renews sessions, calls apps, and uploads/downloads blobs',
+    'only debug iOS simulator missing-entitlement errors permit fallback',
+    () {
+      const flags = [false, true];
+      final accepted = <(bool, bool, bool, Object)>[];
+      for (final debug in flags) {
+        for (final ios in flags) {
+          for (final simulator in flags) {
+            for (final status in <Object>[-34018, -25308, '-34018', -340180]) {
+              final error = PlatformException(
+                code: 'Unexpected security result code',
+                details: status,
+              );
+              if (allowsSimulatorFallback((
+                debug: debug,
+                ios: ios,
+                simulator: simulator,
+              ), error)) {
+                accepted.add((debug, ios, simulator, status));
+              }
+            }
+          }
+        }
+      }
+      expect(accepted, [(true, true, true, -34018)]);
+    },
+  );
+
+  test(
+    'host cannot enable simulator fallback via environment markers',
     () async {
-      final secureStore = InMemorySecureStore();
-      final client = await createClient(secureStore: secureStore);
+      final storage = FaultyStorage()
+        ..inaccessible = 'probe'
+        ..status = -34018;
+      await expectLater(
+        FlutterKeyValueSecureStore(storage).read('probe'),
+        throwsA(isA<PlatformException>()),
+      );
+    },
+  );
+
+  for (final key in [IdentityStore.seedStorageKey, PairingStore.storageKey]) {
+    test('read error on $key preserves registration until retry', () async {
+      final storage = FaultyStorage();
+      final store = FlutterKeyValueSecureStore(storage);
+      await register(store);
+      final original = Map.of(storage.values);
+      storage.inaccessible = key;
+      final client = await createClient(secureStore: store);
       addTearDown(client.dispose);
-
       await client.initialize(connectEvents: false);
-      expect(client.phase, BridgeConnectionPhase.unpaired);
-
-      // First host refuses connections (port closed on 127.0.0.2 or unreachable port check:
-      // use an invalid IPv6 loopback vs IPv4 loopback where daemon only bound IPv4).
-      final link = PairingLink.parse(
-        'name14://pair?v=1&h=::1,127.0.0.1&p=${daemon.port}'
-        '&fp=${daemon.cert.fingerprintHex}&c=$validCode&n=Mac',
-      );
-
-      final record = await client.pair(
-        PairSubmission(
-          link: link,
-          deviceName: '내 iPhone',
-          platform: 'ios',
-          retention: RetentionPolicy.idle30Days,
-        ),
-        connectEvents: false,
-      );
-
+      expect(storage.values, original);
+      expect(client.phase, BridgeConnectionPhase.storageError);
+      storage.inaccessible = null;
+      await client.initialize(connectEvents: false);
       expect(client.phase, BridgeConnectionPhase.paired);
-      expect(record.deviceId, 'dev_test_01');
-      expect(record.macName, '테스트 MacBook');
-      expect(daemon.lastPairBody?['retention'], <String, dynamic>{
-        'kind': 'idle',
-        'days': 30,
-      });
+      expect(storage.values, original);
+    });
+  }
 
-      final callRes = await client.callApp(
-        'dori-dock',
-        'spaces.list',
-        const <String, dynamic>{},
-      );
-      expect(daemon.sessionCalls, 1);
-      expect(daemon.lastAppCallBody, <String, dynamic>{
-        'method': 'spaces.list',
-        'params': const <String, dynamic>{},
-      });
-      expect((callRes['spaces'] as List).single['id'], 'work');
+  for (final throws in [true, false]) {
+    test(
+      'revocation survives restart when deletes ${throws ? "throw" : "silently fail"}',
+      () async {
+        final storage = FaultyStorage()
+          ..throwOnDelete = throws
+          ..ignoreDeletes = true;
+        final store = FlutterKeyValueSecureStore(storage);
+        final client = await register(store);
+        daemon.authOutcome = 'revoked';
+        await expectLater(
+          client.listDevices(),
+          throwsA(isA<BridgeApiException>()),
+        );
+        await (await SharedPreferences.getInstance()).reload();
+        final restarted = await createClient(secureStore: store);
+        addTearDown(restarted.dispose);
+        await restarted.initialize(connectEvents: false);
+        expect(restarted.phase, BridgeConnectionPhase.unpaired);
+        expect(restarted.unpairedNotice, isNotNull);
+        expect(
+          storage.deletes
+              .where((k) => k == IdentityStore.seedStorageKey)
+              .length,
+          greaterThan(2),
+        );
+        storage.throwOnDelete = storage.ignoreDeletes = false;
+        await restarted.initialize(connectEvents: false);
+        expect(storage.values, isEmpty);
+        expect(restarted.phase, BridgeConnectionPhase.unpaired);
+      },
+    );
+  }
 
-      final uploaded = await client.uploadBlob(
-        bytes: <int>[1, 2, 3, 4, 5],
-        filename: '메모.txt',
-        mimeType: 'text/plain',
-      );
-      expect(uploaded.name, '메모.txt');
-      expect(uploaded.size, 5);
-
-      final cachedFile = await client.downloadBlobToCache(uploaded);
-      expect(await cachedFile.exists(), isTrue);
-      expect(await cachedFile.readAsBytes(), <int>[1, 2, 3, 4, 5]);
-
-      await client.registerPushToken(provider: 'apns', token: 'apns_tok');
-      expect(daemon.lastPushTokenBody, <String, dynamic>{
-        'provider': 'apns',
-        'token': 'apns_tok',
-      });
-
-      await client.registerDevPushToken(provider: 'fcm', token: 'dev_fcm_tok');
-      expect(daemon.lastDevPushTokenBody, <String, dynamic>{
-        'provider': 'fcm',
-        'token': 'dev_fcm_tok',
-      });
-
-      final pushConfig = await client.fetchPushConfig();
-      expect(pushConfig, isEmpty);
-    },
-  );
-
-  test(
-    'restores pairing silently at startup without re-pairing',
-    () async {
-      final secureStore = InMemorySecureStore();
-      final client1 = await createClient(secureStore: secureStore);
-
-      final link = PairingLink.parse(
-        'name14://pair?v=1&h=127.0.0.1&p=${daemon.port}'
-        '&fp=${daemon.cert.fingerprintHex}&c=$validCode&n=Mac',
-      );
-      await client1.pair(
-        PairSubmission(
-          link: link,
-          deviceName: '내 iPhone',
-          platform: 'ios',
-          retention: RetentionPolicy.idle30Days,
+  for (final outcome in [
+    'unauthorized',
+    'DELETE 401',
+    'offline',
+    'unexpected 200',
+  ]) {
+    test('self disconnect retains registration on $outcome', () async {
+      final store = InMemorySecureStore();
+      final client = await register(store);
+      final original = store.snapshot;
+      switch (outcome) {
+        case 'offline':
+          await daemon.server.close(force: true);
+        case 'unauthorized':
+          daemon.authOutcome = outcome;
+        case 'DELETE 401':
+          daemon.deleteStatus = 401;
+        case 'unexpected 200':
+          daemon.deleteStatus = 200;
+      }
+      await expectLater(
+        client.revokeDevice('dev_test_01', isCurrent: true),
+        throwsA(
+          isA<BridgeNetworkException>().having(
+            (e) => e.koreanMessage,
+            'retry message',
+            'Mac에 연결할 수 없어 연결을 끊지 못했어요. 다시 시도해 주세요.',
+          ),
         ),
-        connectEvents: false,
       );
-      client1.dispose();
+      expect(client.phase, BridgeConnectionPhase.paired);
+      expect(store.snapshot, original);
+      if (outcome == 'DELETE 401') {
+        expect(daemon.deleteSelfCalls, 2);
+        daemon.deleteStatus = 204;
+        await client.revokeDevice('dev_test_01', isCurrent: true);
+        expect(store.snapshot, isEmpty);
+      }
+    });
+  }
 
-      // Simulate app restart with the same secure store.
-      final client2 = await createClient(secureStore: secureStore);
-      addTearDown(client2.dispose);
-      await client2.initialize(connectEvents: false);
+  for (final outcome in ['active', 'revoked', 'expired']) {
+    test(
+      'self disconnect clears registration after $outcome response',
+      () async {
+        final store = InMemorySecureStore();
+        final client = await register(store);
+        daemon.authOutcome = outcome;
+        await client.revokeDevice('dev_test_01', isCurrent: true);
+        expect(daemon.sessionCalls, 1);
+        expect(daemon.deleteSelfCalls, outcome == 'active' ? 1 : 0);
+        expect(client.phase, BridgeConnectionPhase.unpaired);
+        expect(store.snapshot, isEmpty);
+      },
+    );
+  }
 
-      expect(client2.phase, BridgeConnectionPhase.paired);
-      expect(client2.pairing?.deviceId, 'dev_test_01');
-      final devices = await client2.listDevices();
-      expect(devices.single.current, isTrue);
-    },
-  );
+  const frame =
+      '{"type":"resync","seq":20,"app":null,"space":null,"payload":{}}';
+  test('failed resync retries without advancing the cursor', () async {
+    final store = InMemorySecureStore();
+    await register(store);
+    final client = await createClient(secureStore: store);
+    await client.initialize();
+    await _waitFor(() => daemon.activeSockets.isNotEmpty);
+    addTearDown(client.dispose);
+    daemon.failRefresh = true;
+    daemon.activeSockets.last.add(frame);
+    daemon.activeSockets.last.add(
+      '{"type":"thread.changed","seq":21,"app":"chat","space":"work","payload":{}}',
+    );
+    await _waitFor(() => daemon.seenEventSinceValues.length == 2);
+    expect(daemon.seenEventSinceValues.last, 0);
+    expect(client.settingsStore.loadLastEventSeq('dev_test_01'), 0);
+  });
+
+  test('resync resumes at 20 across reconnect and restart', () async {
+    final store = InMemorySecureStore();
+    await register(store);
+    final client = await createClient(secureStore: store);
+    await client.initialize();
+    await _waitFor(() => daemon.activeSockets.isNotEmpty);
+    final applied = client.events.first;
+    final refreshed = client.deviceUpdates.first;
+    daemon.activeSockets.last.add(frame);
+    expect((await applied.timeout(const Duration(seconds: 5))).seq, 20);
+    expect(
+      (await refreshed.timeout(const Duration(seconds: 5))).single.current,
+      isTrue,
+    );
+    await daemon.activeSockets.last.close(1001);
+    await _waitFor(() => daemon.seenEventSinceValues.length == 2);
+    final resumed = daemon.seenEventSinceValues.last;
+    client.dispose();
+    expect(resumed, 20);
+    await (await SharedPreferences.getInstance()).reload();
+    final restarted = await createClient(secureStore: store);
+    addTearDown(restarted.dispose);
+    await restarted.initialize();
+    await _waitFor(() => daemon.seenEventSinceValues.length == 3);
+    expect(daemon.seenEventSinceValues.last, 20);
+  });
+
+  test('fails over across hosts, renews sessions, calls apps, and uploads/downloads blobs', () async {
+    final secureStore = InMemorySecureStore();
+    final client = await createClient(secureStore: secureStore);
+    addTearDown(client.dispose);
+
+    await client.initialize(connectEvents: false);
+    expect(client.phase, BridgeConnectionPhase.unpaired);
+
+    // First host refuses connections (port closed on 127.0.0.2 or unreachable port check:
+    // use an invalid IPv6 loopback vs IPv4 loopback where daemon only bound IPv4).
+    final link = PairingLink.parse(
+      'name14://pair?v=1&h=::1,127.0.0.1&p=${daemon.port}'
+      '&fp=${daemon.cert.fingerprintHex}&c=$validCode&n=Mac',
+    );
+
+    final record = await client.pair(
+      PairSubmission(
+        link: link,
+        deviceName: '내 iPhone',
+        platform: 'ios',
+        retention: RetentionPolicy.idle30Days,
+      ),
+      connectEvents: false,
+    );
+
+    expect(client.phase, BridgeConnectionPhase.paired);
+    expect(record.deviceId, 'dev_test_01');
+    expect(record.macName, '테스트 MacBook');
+    expect(daemon.lastPairBody?['retention'], <String, dynamic>{
+      'kind': 'idle',
+      'days': 30,
+    });
+
+    final callRes = await client.callApp(
+      'dori-dock',
+      'spaces.list',
+      const <String, dynamic>{},
+    );
+    expect(daemon.sessionCalls, 1);
+    expect(daemon.lastAppCallBody, <String, dynamic>{
+      'method': 'spaces.list',
+      'params': const <String, dynamic>{},
+    });
+    expect((callRes['spaces'] as List).single['id'], 'work');
+
+    final uploaded = await client.uploadBlob(
+      bytes: <int>[1, 2, 3, 4, 5],
+      filename: '메모.txt',
+      mimeType: 'text/plain',
+    );
+    expect(uploaded.name, '메모.txt');
+    expect(uploaded.size, 5);
+
+    final cachedFile = await client.downloadBlobToCache(uploaded);
+    expect(await cachedFile.exists(), isTrue);
+    expect(await cachedFile.readAsBytes(), <int>[1, 2, 3, 4, 5]);
+
+    await client.registerPushToken(provider: 'apns', token: 'apns_tok');
+    expect(daemon.lastPushTokenBody, <String, dynamic>{
+      'provider': 'apns',
+      'token': 'apns_tok',
+    });
+
+    await client.registerDevPushToken(provider: 'fcm', token: 'dev_fcm_tok');
+    expect(daemon.lastDevPushTokenBody, <String, dynamic>{
+      'provider': 'fcm',
+      'token': 'dev_fcm_tok',
+    });
+
+    final pushConfig = await client.fetchPushConfig();
+    expect(pushConfig, isEmpty);
+  });
+
+  test('restores pairing silently at startup without re-pairing', () async {
+    final secureStore = InMemorySecureStore();
+    final client1 = await createClient(secureStore: secureStore);
+
+    final link = PairingLink.parse(
+      'name14://pair?v=1&h=127.0.0.1&p=${daemon.port}'
+      '&fp=${daemon.cert.fingerprintHex}&c=$validCode&n=Mac',
+    );
+    await client1.pair(
+      PairSubmission(
+        link: link,
+        deviceName: '내 iPhone',
+        platform: 'ios',
+        retention: RetentionPolicy.idle30Days,
+      ),
+      connectEvents: false,
+    );
+    client1.dispose();
+
+    // Simulate app restart with the same secure store.
+    final client2 = await createClient(secureStore: secureStore);
+    addTearDown(client2.dispose);
+    await client2.initialize(connectEvents: false);
+
+    expect(client2.phase, BridgeConnectionPhase.paired);
+    expect(client2.pairing?.deviceId, 'dev_test_01');
+    final devices = await client2.listDevices();
+    expect(devices.single.current, isTrue);
+  });
 
   for (final errorCode in <String>['revoked', 'expired']) {
     test(
@@ -384,11 +601,7 @@ void main() {
         await expectLater(
           client.listDevices,
           throwsA(
-            isA<BridgeApiException>().having(
-              (e) => e.code,
-              'code',
-              errorCode,
-            ),
+            isA<BridgeApiException>().having((e) => e.code, 'code', errorCode),
           ),
         );
 
@@ -400,69 +613,66 @@ void main() {
     );
   }
 
-  test(
-    'events WebSocket persists since, reconnects with updated seq, and treats close 4401 as Unpaired',
-    () async {
-      final secureStore = InMemorySecureStore();
-      final client = await createClient(secureStore: secureStore);
-      addTearDown(client.dispose);
+  test('events WebSocket persists since, reconnects with updated seq, and treats close 4401 as Unpaired', () async {
+    final secureStore = InMemorySecureStore();
+    final client = await createClient(secureStore: secureStore);
+    addTearDown(client.dispose);
 
-      final link = PairingLink.parse(
-        'name14://pair?v=1&h=127.0.0.1&p=${daemon.port}'
-        '&fp=${daemon.cert.fingerprintHex}&c=$validCode&n=Mac',
-      );
+    final link = PairingLink.parse(
+      'name14://pair?v=1&h=127.0.0.1&p=${daemon.port}'
+      '&fp=${daemon.cert.fingerprintHex}&c=$validCode&n=Mac',
+    );
 
-      final received = <BridgeEvent>[];
-      final sub = client.events.listen(received.add);
-      addTearDown(sub.cancel);
+    final received = <BridgeEvent>[];
+    final sub = client.events.listen(received.add);
+    addTearDown(sub.cancel);
 
-      await client.pair(
-        PairSubmission(
-          link: link,
-          deviceName: '내 iPhone',
-          platform: 'ios',
-          retention: RetentionPolicy.idle30Days,
-        ),
-        connectEvents: true,
-      );
+    await client.pair(
+      PairSubmission(
+        link: link,
+        deviceName: '내 iPhone',
+        platform: 'ios',
+        retention: RetentionPolicy.idle30Days,
+      ),
+      connectEvents: true,
+    );
 
-      // Wait for first WebSocket connection.
-      await _waitFor(() => daemon.activeSockets.length == 1);
-      expect(daemon.seenEventSinceValues.first, 0);
+    // Wait for first WebSocket connection.
+    await _waitFor(() => daemon.activeSockets.length == 1);
+    expect(daemon.seenEventSinceValues.first, 0);
 
-      daemon.activeSockets.first.add(
-        jsonEncode(<String, dynamic>{
-          'seq': 12,
-          'type': 'devices.changed',
-          'app': null,
-          'space': null,
-          'payload': const <String, dynamic>{},
-        }),
-      );
+    daemon.activeSockets.first.add(
+      jsonEncode(<String, dynamic>{
+        'seq': 12,
+        'type': 'devices.changed',
+        'app': null,
+        'space': null,
+        'payload': const <String, dynamic>{},
+      }),
+    );
 
-      await _waitFor(() => received.any((e) => e.seq == 12));
-      expect(client.settingsStore.loadLastEventSeq('dev_test_01'), 12);
+    await _waitFor(() => received.any((e) => e.seq == 12));
+    expect(client.settingsStore.loadLastEventSeq('dev_test_01'), 12);
 
-      // Normal close triggers reconnect with since=12.
-      await daemon.activeSockets.first.close(1001, 'restart');
-      await _waitFor(
-        () =>
-            daemon.seenEventSinceValues.length >= 2 &&
-            daemon.activeSockets.length == 1,
-      );
-      expect(daemon.seenEventSinceValues.last, 12);
+    // Normal close triggers reconnect with since=12.
+    await daemon.activeSockets.first.close(1001, 'restart');
+    await _waitFor(
+      () =>
+          daemon.seenEventSinceValues.length >= 2 &&
+          daemon.activeSockets.length == 1,
+    );
+    expect(daemon.seenEventSinceValues.last, 12);
 
-      // Close code 4401 transitions client to Unpaired and wipes keys.
-      await daemon.activeSockets.first.close(
-        EventsConnection.revokedCloseCode,
-        'revoked',
-      );
-      await _waitFor(() => client.phase == BridgeConnectionPhase.unpaired);
+    // Close code 4401 transitions client to Unpaired and wipes keys.
+    await daemon.activeSockets.first.close(
+      EventsConnection.revokedCloseCode,
+      'revoked',
+    );
+    await _waitFor(() => client.phase == BridgeConnectionPhase.unpaired);
 
-      expect(client.phase, BridgeConnectionPhase.unpaired);
-      expect(secureStore.snapshot, isEmpty);
-    },
-  );
+    expect(client.phase, BridgeConnectionPhase.unpaired);
+    expect(secureStore.snapshot, isEmpty);
+  });
 }
 
 Future<void> _waitFor(

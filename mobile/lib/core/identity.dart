@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 abstract interface class KeyValueSecureStore {
@@ -12,6 +14,17 @@ abstract interface class KeyValueSecureStore {
   Future<void> deleteAll();
 }
 
+bool allowsSimulatorFallback(
+  ({bool debug, bool ios, bool simulator}) platform,
+  PlatformException error,
+) =>
+    platform.debug &&
+    platform.ios &&
+    platform.simulator &&
+    error.code == 'Unexpected security result code' &&
+    error.details is int &&
+    error.details == -34018; // errSecMissingEntitlement
+
 class FlutterKeyValueSecureStore implements KeyValueSecureStore {
   const FlutterKeyValueSecureStore([
     this._storage = const FlutterSecureStorage(),
@@ -19,69 +32,46 @@ class FlutterKeyValueSecureStore implements KeyValueSecureStore {
 
   final FlutterSecureStorage _storage;
 
-  @override
-  Future<String?> read(String key) async {
+  Future<T> _access<T>(
+    Future<T> Function() operation,
+    Future<T> Function(KeyValueSecureStore) fallback,
+  ) async {
     try {
-      return await _storage.read(key: key);
-    } on Object {
-      return _fallbackForSimulator()?.read(key);
+      return await operation();
+    } on PlatformException catch (error) {
+      final platform = (
+        debug: kDebugMode,
+        ios: Platform.isIOS,
+        simulator:
+            kDebugMode &&
+            Platform.isIOS &&
+            (Platform.environment['SIMULATOR_UDID']?.isNotEmpty ?? false),
+      );
+      if (!allowsSimulatorFallback(platform, error)) rethrow;
+      return fallback(_simulatorMemoryFallback);
     }
   }
 
   @override
-  Future<void> write(String key, String value) async {
-    try {
-      await _storage.write(key: key, value: value);
-    } on Object {
-      final fallback = _fallbackForSimulator();
-      if (fallback != null) {
-        await fallback.write(key, value);
-        return;
-      }
-      rethrow;
-    }
-  }
+  Future<String?> read(String key) =>
+      _access(() => _storage.read(key: key), (store) => store.read(key));
 
   @override
-  Future<void> delete(String key) async {
-    try {
-      await _storage.delete(key: key);
-    } on Object {
-      await _fallbackForSimulator()?.delete(key);
-    }
-  }
+  Future<void> write(String key, String value) => _access(
+    () => _storage.write(key: key, value: value),
+    (store) => store.write(key, value),
+  );
 
   @override
-  Future<void> deleteAll() async {
-    try {
-      await _storage.deleteAll();
-    } on Object {
-      await _fallbackForSimulator()?.deleteAll();
-    }
-  }
+  Future<void> delete(String key) =>
+      _access(() => _storage.delete(key: key), (store) => store.delete(key));
+
+  @override
+  Future<void> deleteAll() =>
+      _access(() => _storage.deleteAll(), (store) => store.deleteAll());
 
   static final InMemorySecureStore _simulatorMemoryFallback =
       InMemorySecureStore();
-
-  static InMemorySecureStore? _fallbackForSimulator() {
-    // Unsigned `--no-codesign` iOS simulator binaries lack keychain entitlements
-    // (-34018 errSecMissingEntitlement). Fall back to in-memory storage ONLY in
-    // debug builds running inside the iOS simulator; never write keys to disk
-    // or shared_preferences.
-    var isDebug = false;
-    assert(() {
-      isDebug = true;
-      return true;
-    }());
-    if (!isDebug) {
-      return null;
-    }
-    if (Platform.environment.containsKey('SIMULATOR_DEVICE_NAME') ||
-        Platform.environment.containsKey('SIMULATOR_UDID')) {
-      return _simulatorMemoryFallback;
-    }
-    return null;
-  }
 }
 
 class InMemorySecureStore implements KeyValueSecureStore {
@@ -199,26 +189,32 @@ class IdentityStore {
   DeviceIdentity? _cached;
 
   Future<DeviceIdentity> loadOrCreate() async {
+    final existing = await _load();
+    if (existing != null) return existing;
+    final created = await DeviceIdentity.generate();
+    final seed = await created.extractSeed();
+    await _store.write(seedStorageKey, base64Encode(seed));
+    return _cached = created;
+  }
+
+  Future<DeviceIdentity> loadRegistered() async {
+    return await _load() ??
+        (throw const FormatException('Missing device seed'));
+  }
+
+  Future<DeviceIdentity?> _load() async {
     final existing = _cached;
     if (existing != null) {
       return existing;
     }
 
     final encoded = await _store.read(seedStorageKey);
-    if (encoded != null && encoded.isNotEmpty) {
-      final seed = base64Decode(encoded);
-      if (seed.length == 32) {
-        final identity = await DeviceIdentity.fromSeed(seed);
-        _cached = identity;
-        return identity;
-      }
+    if (encoded == null) return null;
+    final seed = base64Decode(encoded);
+    if (seed.length != 32) {
+      throw const FormatException('Invalid device seed');
     }
-
-    final created = await DeviceIdentity.generate();
-    final seed = await created.extractSeed();
-    await _store.write(seedStorageKey, base64Encode(seed));
-    _cached = created;
-    return created;
+    return _cached = await DeviceIdentity.fromSeed(seed);
   }
 
   Future<void> wipe() async {

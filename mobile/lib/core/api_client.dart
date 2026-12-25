@@ -15,7 +15,7 @@ import 'pairing_state.dart';
 import 'pinned_http.dart';
 import 'settings_store.dart';
 
-enum BridgeConnectionPhase { initializing, unpaired, paired }
+enum BridgeConnectionPhase { initializing, storageError, unpaired, paired }
 
 class BridgeApiException implements Exception {
   const BridgeApiException({
@@ -51,6 +51,8 @@ class BridgeApiException implements Exception {
 
 class BridgeNetworkException implements Exception {
   const BridgeNetworkException(this.koreanMessage, [this.cause]);
+
+  static const disconnectFailed = 'Mac에 연결할 수 없어 연결을 끊지 못했어요. 다시 시도해 주세요.';
 
   final String koreanMessage;
   final Object? cause;
@@ -121,6 +123,8 @@ class BridgeApiClient extends ChangeNotifier {
 
   final StreamController<BridgeEvent> _eventsController =
       StreamController<BridgeEvent>.broadcast();
+  final _deviceUpdates = StreamController<List<DeviceInfo>>.broadcast();
+  Stream<List<DeviceInfo>> get deviceUpdates => _deviceUpdates.stream;
 
   BridgeConnectionPhase _phase = BridgeConnectionPhase.initializing;
   PairingRecord? _pairing;
@@ -133,6 +137,9 @@ class BridgeApiClient extends ChangeNotifier {
   StreamSubscription<BridgeEvent>? _eventsSub;
   int _generation = 0;
   bool _disposed = false;
+  bool _restoring = false;
+  String? _pendingWipe;
+  bool get cleanupPending => _pendingWipe != null;
 
   BridgeConnectionPhase get phase => _phase;
   PairingRecord? get pairing => _pairing;
@@ -147,21 +154,40 @@ class BridgeApiClient extends ChangeNotifier {
   }
 
   Future<void> initialize({bool connectEvents = true}) async {
-    final saved = await _pairingStore.load();
-    if (saved == null) {
-      _phase = BridgeConnectionPhase.unpaired;
-      notifyListeners();
-      return;
+    if (_restoring || _pairing != null) return;
+    _restoring = true;
+    try {
+      _pendingWipe ??= settingsStore.pendingWipe;
+      if (cleanupPending) {
+        await transitionToUnpaired();
+        return;
+      }
+      final saved = await _pairingStore.load();
+      if (saved == null) {
+        _phase = BridgeConnectionPhase.unpaired;
+      } else {
+        await _identityStore.loadRegistered();
+        _activatePairing(saved, connectEvents: connectEvents);
+        return;
+      }
+    } on Exception {
+      _phase = BridgeConnectionPhase.storageError;
+    } finally {
+      _restoring = false;
     }
-
-    await _identityStore.loadOrCreate();
-    _activatePairing(saved, connectEvents: connectEvents);
+    if (!_disposed) notifyListeners();
   }
 
   Future<PairingRecord> pair(
     PairSubmission submission, {
     bool connectEvents = true,
   }) async {
+    if (cleanupPending ||
+        settingsStore.pendingWipe != null ||
+        _restoring ||
+        _phase == BridgeConnectionPhase.storageError) {
+      throw const BridgeNetworkException('저장된 연결 정보를 확인할 수 없습니다. 다시 시도해 주세요.');
+    }
     final identity = await _identityStore.loadOrCreate();
     final tempTransport = PinnedTransport(
       fingerprintHex: submission.link.fingerprint,
@@ -225,23 +251,43 @@ class BridgeApiClient extends ChangeNotifier {
       throw const FormatException('Expected devices JSON array');
     }
     return decoded
-        .map((item) => DeviceInfo.fromJson(Map<String, dynamic>.from(item as Map)))
+        .map(
+          (item) => DeviceInfo.fromJson(Map<String, dynamic>.from(item as Map)),
+        )
         .toList();
   }
 
   Future<void> revokeDevice(String deviceId, {required bool isCurrent}) async {
     if (isCurrent) {
+      final generation = _generation;
+      final http.Response response;
       try {
-        await _authorizedRequest(
+        response = await _authorizedRequest(
           buildRequest: (baseUri) async =>
               http.Request('DELETE', baseUri.replace(path: '/v1/devices/self')),
         );
       } on BridgeApiException catch (e) {
-        if (e.code != 'revoked' && e.code != 'expired' && e.code != 'unauthorized') {
-          rethrow;
+        if (e.statusCode == 401 &&
+            (e.code == 'revoked' || e.code == 'expired')) {
+          // The session/request handler already performed the wipe.
+          return;
         }
+        throw BridgeNetworkException(
+          BridgeNetworkException.disconnectFailed,
+          e,
+        );
+      } on BridgeNetworkException catch (e) {
+        throw BridgeNetworkException(
+          BridgeNetworkException.disconnectFailed,
+          e,
+        );
       }
-      await transitionToUnpaired();
+      if (response.statusCode != 204) {
+        throw const BridgeNetworkException(
+          BridgeNetworkException.disconnectFailed,
+        );
+      }
+      if (_generation == generation) await transitionToUnpaired();
       return;
     }
 
@@ -263,7 +309,9 @@ class BridgeApiClient extends ChangeNotifier {
       throw const FormatException('Expected apps JSON array');
     }
     return decoded
-        .map((item) => AppSummary.fromJson(Map<String, dynamic>.from(item as Map)))
+        .map(
+          (item) => AppSummary.fromJson(Map<String, dynamic>.from(item as Map)),
+        )
         .toList();
   }
 
@@ -382,32 +430,55 @@ class BridgeApiClient extends ChangeNotifier {
   }
 
   void onAppResumed() {
+    if (cleanupPending || _phase == BridgeConnectionPhase.storageError) {
+      unawaited(initialize());
+      return;
+    }
     _eventsConnection?.onAppResumed();
   }
 
-  Future<void> transitionToUnpaired({String? notice}) async {
-    final oldDeviceId = _pairing?.deviceId;
+  Future<void>? _wiping;
+
+  Future<void> transitionToUnpaired({String? notice}) {
+    return _wiping ??= _unpair(notice).whenComplete(() => _wiping = null);
+  }
+
+  Future<void> _unpair(String? notice) async {
+    final oldDeviceId = _pendingWipe ?? _pairing?.deviceId ?? '';
+    _pendingWipe = oldDeviceId;
     _generation += 1;
     _sessionToken = null;
     _inFlightSession = null;
     _preferredHost = null;
     _pairing = null;
     _phase = BridgeConnectionPhase.unpaired;
-    if (notice != null) {
-      _unpairedNotice = notice;
+    _unpairedNotice = notice;
+    final teardown = _teardownActiveTransport();
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (!await settingsStore.markUnpaired(oldDeviceId)) continue;
+        await teardown;
+        await Future.wait([
+          _identityStore.wipe(),
+          _pairingStore.clear(),
+          _cacheCleaner.wipeCachedFiles(),
+          settingsStore.clearLastEventSeq(oldDeviceId),
+        ]);
+        final remaining = await Future.wait([
+          _secureStore.read(IdentityStore.seedStorageKey),
+          _secureStore.read(PairingStore.storageKey),
+        ]);
+        if (remaining.every((value) => value == null) &&
+            await settingsStore.finishWipe()) {
+          _pendingWipe = null;
+          break;
+        }
+      } on Exception {
+        // Retry once now, then from the tombstone on resume or next launch.
+      }
     }
-
-    await _teardownActiveTransport();
-    if (oldDeviceId != null) {
-      await settingsStore.clearLastEventSeq(oldDeviceId);
-    }
-    await _identityStore.wipe();
-    await _pairingStore.clear();
-    await _secureStore.deleteAll();
-    try {
-      await _cacheCleaner.wipeCachedFiles();
-    } on Object {
-      // Best-effort cache cleanup in case temp dir is unavailable in headless tests.
+    if (cleanupPending) {
+      _unpairedNotice = '연결은 해제됐지만 저장된 정보를 지우지 못했어요.';
     }
 
     if (!_disposed) {
@@ -435,15 +506,19 @@ class BridgeApiClient extends ChangeNotifier {
       final initialSeq = settingsStore.loadLastEventSeq(record.deviceId);
       final eventsConn = EventsConnection(
         initialSeq: initialSeq,
+        refreshDevices: () async {
+          final devices = await listDevices();
+          if (!_disposed && _generation == activeGen) {
+            _deviceUpdates.add(devices);
+          }
+        },
         persistSeq: (seq) =>
             settingsStore.saveLastEventSeq(record.deviceId, seq),
         resolveEndpoint: (sinceSeq) =>
             _resolveEventsEndpoint(activeGen, sinceSeq),
         onUnpaired: () async {
           if (_generation == activeGen) {
-            await transitionToUnpaired(
-              notice: '이 기기의 연결이 해제되었습니다.',
-            );
+            await transitionToUnpaired(notice: '이 기기의 연결이 해제되었습니다.');
           }
         },
         onConnectFailed: () {
@@ -658,7 +733,7 @@ class BridgeApiClient extends ChangeNotifier {
       );
     }
 
-    final identity = await _identityStore.loadOrCreate();
+    final identity = await _identityStore.loadRegistered();
     final timestamp = _formatRfc3339Utc(_clock().toUtc());
     final nonceBytes = Uint8List(16);
     for (var i = 0; i < nonceBytes.length; i++) {
@@ -693,10 +768,7 @@ class BridgeApiClient extends ChangeNotifier {
         }
       },
       buildRequest: (baseUri) async {
-        final req = http.Request(
-          'POST',
-          baseUri.replace(path: '/v1/session'),
-        );
+        final req = http.Request('POST', baseUri.replace(path: '/v1/session'));
         req.headers['Content-Type'] = 'application/json';
         req.body = payload;
         return req;
@@ -825,6 +897,7 @@ class BridgeApiClient extends ChangeNotifier {
     _disposed = true;
     unawaited(_teardownActiveTransport());
     unawaited(_eventsController.close());
+    unawaited(_deviceUpdates.close());
     super.dispose();
   }
 }

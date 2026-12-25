@@ -205,18 +205,12 @@ class PairingStore {
 
   Future<PairingRecord?> load() async {
     final raw = await _store.read(storageKey);
-    if (raw == null || raw.isEmpty) {
-      return null;
+    if (raw == null) return null;
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Invalid pairing record');
     }
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) {
-        return null;
-      }
-      return PairingRecord.fromJson(Map<String, dynamic>.from(decoded));
-    } on FormatException {
-      return null;
-    }
+    return PairingRecord.fromJson(decoded);
   }
 
   Future<void> save(PairingRecord record) async {

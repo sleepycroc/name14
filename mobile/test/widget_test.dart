@@ -11,6 +11,8 @@ import 'package:name14/features/devices/devices_screen.dart';
 import 'package:name14/features/pairing/pairing_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'helpers/faulty_storage.dart';
+
 class _FakeBridgeApiClient extends BridgeApiClient {
   _FakeBridgeApiClient({
     required super.secureStore,
@@ -30,6 +32,14 @@ class _FakeBridgeApiClient extends BridgeApiClient {
   List<DeviceInfo> _fakeDevices;
   PairSubmission? lastSubmission;
   final List<String> revokedIds = <String>[];
+  bool offline = false;
+
+  @override
+  Future<void> transitionToUnpaired({String? notice}) async {
+    _fakePairing = null;
+    _fakePhase = BridgeConnectionPhase.unpaired;
+    notifyListeners();
+  }
 
   @override
   BridgeConnectionPhase get phase => _fakePhase;
@@ -63,6 +73,7 @@ class _FakeBridgeApiClient extends BridgeApiClient {
   @override
   Future<void> revokeDevice(String deviceId, {required bool isCurrent}) async {
     revokedIds.add(deviceId);
+    if (offline) throw const BridgeNetworkException('offline');
     if (isCurrent) {
       _fakePairing = null;
       _fakePhase = BridgeConnectionPhase.unpaired;
@@ -95,6 +106,68 @@ void main() {
   const validCode = 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U';
   const validLink =
       'name14://pair?v=1&h=100.104.202.112&p=7414&fp=$validFp&c=$validCode&n=MacBook';
+
+  testWidgets('startup storage failure offers retry instead of pairing', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = FaultyStorage()..inaccessible = PairingStore.storageKey;
+    final client = BridgeApiClient(
+      secureStore: FlutterKeyValueSecureStore(storage),
+      settingsStore: AppSettingsStore(await SharedPreferences.getInstance()),
+    );
+    addTearDown(client.dispose);
+    await client.initialize();
+    await tester.pumpWidget(Name14App(apiClient: client));
+    expect(find.text('Mac과 연결하기'), findsNothing);
+    storage.inaccessible = null;
+    await tester.tap(find.text('다시 시도'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mac과 연결하기'), findsOneWidget);
+  });
+
+  testWidgets(
+    'offline self disconnect requires a second local-only confirmation',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final client = await _buildFakeClient(
+        initialPhase: BridgeConnectionPhase.paired,
+        initialPairing: const PairingRecord(
+          deviceId: 'self',
+          hosts: ['localhost'],
+          port: 7414,
+          fingerprint: validFp,
+          macName: 'Mac',
+          retention: RetentionPolicy.forever,
+        ),
+      );
+      client.offline = true;
+      addTearDown(client.dispose);
+      await tester.pumpWidget(Name14App(apiClient: client));
+      await tester.tap(find.byTooltip('설정'));
+      await tester.pumpAndSettle();
+      for (final action in ['취소', '이 휴대폰에서만 지우기']) {
+        await tester.tap(
+          find.byKey(const Key('settings_disconnect_self_tile')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, '연결 끊기'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Mac에 연결할 수 없어 연결을 끊지 못했어요. 다시 시도해 주세요.'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Mac의 기기 목록에 계속 표시'), findsOneWidget);
+        expect(client.pairing, isNotNull);
+        await tester.tap(find.text(action));
+        await tester.pumpAndSettle();
+        if (action == '취소') expect(client.pairing, isNotNull);
+      }
+      expect(find.text('Mac과 연결하기'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'pairing screen shows Korean retention options with 30 days preselected and submits pairing',
@@ -188,11 +261,7 @@ void main() {
       expect(client.lastSubmission, isNull);
 
       final linkField = find.byKey(const Key('pairing_link_field'));
-      await tester.scrollUntilVisible(
-        linkField,
-        -200,
-        scrollable: scrollable,
-      );
+      await tester.scrollUntilVisible(linkField, -200, scrollable: scrollable);
       await tester.enterText(linkField, validLink);
       await tester.scrollUntilVisible(
         connectButton,

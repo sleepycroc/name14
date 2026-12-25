@@ -48,12 +48,11 @@ class EventsEndpoint {
   final HttpClient httpClient;
 }
 
-typedef WebSocketChannelFactory =
-    WebSocketChannel Function(
-      Uri uri, {
-      required Map<String, dynamic> headers,
-      required HttpClient customClient,
-    });
+typedef WebSocketChannelFactory = WebSocketChannel Function(
+  Uri uri, {
+  required Map<String, dynamic> headers,
+  required HttpClient customClient,
+});
 
 WebSocketChannel _defaultWebSocketFactory(
   Uri uri, {
@@ -73,6 +72,7 @@ class EventsConnection {
   EventsConnection({
     required this.initialSeq,
     required this.persistSeq,
+    required this.refreshDevices,
     required this.resolveEndpoint,
     required this.onUnpaired,
     this.onConnectFailed,
@@ -97,6 +97,7 @@ class EventsConnection {
 
   final int initialSeq;
   final Future<void> Function(int seq) persistSeq;
+  final Future<void> Function() refreshDevices;
   final Future<EventsEndpoint?> Function(int sinceSeq) resolveEndpoint;
   final Future<void> Function() onUnpaired;
   final void Function()? onConnectFailed;
@@ -207,9 +208,7 @@ class EventsConnection {
 
       final channel = _channelFactory(
         endpoint.uri,
-        headers: <String, dynamic>{
-          'Authorization': 'Bearer ${endpoint.token}',
-        },
+        headers: <String, dynamic>{'Authorization': 'Bearer ${endpoint.token}'},
         customClient: endpoint.httpClient,
       );
 
@@ -224,16 +223,20 @@ class EventsConnection {
       _attempt = 0;
       _connecting = false;
 
-      _socketSub = channel.stream.listen(
-        _onFrame,
-        onError: (_) {
-          unawaited(_handleDisconnect(channel));
-        },
-        onDone: () {
-          unawaited(_handleDisconnect(channel));
-        },
-        cancelOnError: true,
-      );
+      // Serialize application and storage. On failure, cancel the subscription
+      // so no later frame can acknowledge a gap before replay.
+      _socketSub = channel.stream
+          .asyncMap<void>(_onFrame)
+          .listen(
+            null,
+            onError: (_) {
+              unawaited(_handleDisconnect(channel));
+            },
+            onDone: () {
+              unawaited(_handleDisconnect(channel));
+            },
+            cancelOnError: true,
+          );
     } on Object {
       _connecting = false;
       onConnectFailed?.call();
@@ -241,7 +244,7 @@ class EventsConnection {
     }
   }
 
-  void _onFrame(Object? raw) {
+  Future<void> _onFrame(Object? raw) async {
     if (raw is! String || !_running || _disposed) {
       return;
     }
@@ -270,9 +273,13 @@ class EventsConnection {
       return;
     }
 
-    if (event.type != 'resync' && event.seq > _lastSeq) {
+    if (event.type == 'resync' || event.type == 'devices.changed') {
+      await refreshDevices();
+      if (!_running || _disposed) return;
+    }
+    if (event.seq > _lastSeq) {
+      await persistSeq(event.seq);
       _lastSeq = event.seq;
-      unawaited(persistSeq(_lastSeq));
     }
 
     if (!_controller.isClosed) {
