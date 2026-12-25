@@ -53,10 +53,13 @@ func segmentsOf(t *testing.T, p pairedHistory, thread, role string) []string {
 	return got
 }
 
-func checkSegments(t *testing.T, when string, got, want []string) {
+// checkRefreshes reads the message three times, because a refresh stores what the next one starts from.
+func checkRefreshes(t *testing.T, p pairedHistory, thread, role, when string, want []string) {
 	t.Helper()
-	if !slices.Equal(got, want) {
-		t.Fatalf("%s: got %q, want %q", when, got, want)
+	for refresh := range 3 {
+		if got := segmentsOf(t, p, thread, role); !slices.Equal(got, want) {
+			t.Fatalf("%s, refresh %d: got %q, want %q", when, refresh+1, got, want)
+		}
 	}
 }
 
@@ -91,7 +94,7 @@ func TestRealDoriDockSentFilesWithOneNameSurviveMoves(t *testing.T) {
 						t.Fatalf("send: %d %s", w.Code, w.Body)
 					}
 					want := []string{"report.png:\n", "[report.png " + a + "]", "\n", "[report.png " + b + "]"}
-					checkSegments(t, "before the move", segmentsOf(t, p, sharingID, "owner"), want)
+					checkRefreshes(t, p, sharingID, "owner", "before the move", want)
 
 					source := filepath.Join(dock, "t", "attachments")
 					if path != "" {
@@ -103,7 +106,7 @@ func TestRealDoriDockSentFilesWithOneNameSurviveMoves(t *testing.T) {
 						source = copies[0]
 					}
 					check(t, os.Rename(source, filepath.Join(t.TempDir(), "moved")))
-					checkSegments(t, "after the move", segmentsOf(t, p, sharingID, "owner"), want)
+					checkRefreshes(t, p, sharingID, "owner", "after the move", want)
 				})
 			}
 		}
@@ -138,10 +141,11 @@ func TestRealDoriDockRepliedFilesWithOneNameSurviveMoves(t *testing.T) {
 				if len(before) != 4 || before[0] != "Appendix: " || before[2] != "\n" || (before[1] == before[3]) != (second == "") {
 					t.Fatalf("before the move: %q", before)
 				}
+				checkRefreshes(t, f.pairedHistory, sharingID, "dori", "before the move", before)
 				want := slices.DeleteFunc([]string{texts[0], before[1], texts[1], before[3]}, func(s string) bool { return s == "" })
 
 				check(t, os.Rename(filepath.Join(folder, moved), filepath.Join(t.TempDir(), "moved")))
-				checkSegments(t, "after the move", segmentsOf(t, f.pairedHistory, sharingID, "dori"), want)
+				checkRefreshes(t, f.pairedHistory, sharingID, "dori", "after the move", want)
 			})
 		}
 	}

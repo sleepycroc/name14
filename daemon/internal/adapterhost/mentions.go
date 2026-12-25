@@ -38,7 +38,8 @@ func (s segment) isFile() bool { return s.Type == "file" || s.Type == "missing_f
 //
 // dori-dock reports some files that are gone from the Mac only as the text that was their path. Such a file
 // comes back from saved, which is ordered by position: in place of its outbox name if the text has one, else
-// before the next reported file. Outbox names are the only text that is ever removed.
+// before the next reported file. Outbox names are the only text that is ever removed, and saved has a file for
+// each of them.
 func align(parts []json.RawMessage, saved []blobs.MessageFile, outbox outboxNames) ([]segment, error) {
 	var segments, reported []segment
 	place := map[int]int{} // the last segment with the outbox name of a position
@@ -161,26 +162,27 @@ func named(s segment, file blobs.MessageFile) bool {
 
 func outboxName(position int, name string) string { return fmt.Sprintf("%d-%s", position, name) }
 
-// outboxNames finds the names and paths of a message's outbox copies in its text. The zero value finds none.
+// outboxNames finds the names and paths of the outbox copies a message was sent with. The zero value, and one
+// for a message that no phone sent, finds none.
 type outboxNames struct {
 	pattern   *regexp.Regexp
 	positions map[string]int
 }
 
-func newOutboxNames(outbox string, saved []blobs.MessageFile) outboxNames {
-	if len(saved) == 0 {
+func newOutboxNames(outbox string, sent []blobs.OutboxFile) outboxNames {
+	if len(sent) == 0 {
 		return outboxNames{}
 	}
-	names := outboxNames{positions: make(map[string]int, len(saved))}
+	names := outboxNames{positions: make(map[string]int, len(sent))}
 	var patterns []string
-	for _, file := range saved {
-		// JSON text is valid UTF-8, whatever the stored name is. File systems may decompose it.
-		name := norm.NFC.String(strings.ToValidUTF8(outboxName(file.Position, file.Blob.Name), "\uFFFD"))
+	for _, file := range sent {
+		name := norm.NFC.String(outboxName(file.Position, file.Name))
 		names.positions[name] = file.Position
-		patterns = append(patterns, regexp.QuoteMeta(name), regexp.QuoteMeta(norm.NFD.String(name)))
+		dir := regexp.QuoteMeta(filepath.Join(outbox, file.Key) + string(filepath.Separator))
+		// File systems may decompose the name.
+		patterns = append(patterns, "(?:"+dir+")?(?:"+regexp.QuoteMeta(name)+"|"+regexp.QuoteMeta(norm.NFD.String(name))+")")
 	}
-	names.pattern = regexp.MustCompile(`(?:` + regexp.QuoteMeta(outbox+string(filepath.Separator)) + `[0-9a-fA-F-]{36}/)?(?:` +
-		strings.Join(patterns, "|") + `)`)
+	names.pattern = regexp.MustCompile(strings.Join(patterns, "|"))
 	return names
 }
 

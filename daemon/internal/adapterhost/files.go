@@ -61,7 +61,7 @@ func (p phoneSend) valid() bool {
 func (a *adapter) send(ctx context.Context, p phoneSend) (json.RawMessage, error) {
 	dir := filepath.Join(a.cfg.Home, "outbox", p.Key)
 	out := adapterSend{p.sendFields, make([]string, len(p.Attachments))}
-	files := make([]blobs.Blob, len(p.Attachments))
+	files := make([]blobs.OutboxFile, len(p.Attachments))
 	for i, sha := range p.Attachments {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -74,7 +74,11 @@ func (a *adapter) send(ctx context.Context, p phoneSend) (json.RawMessage, error
 		if err != nil {
 			return nil, err
 		}
-		files[i], out.Paths[i] = file, path
+		files[i], out.Paths[i] = blobs.OutboxFile{Key: p.Key, Position: i, SHA256: sha, Name: file.Name}, path
+	}
+	// Recorded before the send, because a refresh can see the message before the send returns.
+	if err := a.cfg.Store.RecordOutbox(a.ID, p.Space, p.Key, files); err != nil {
+		return nil, err
 	}
 	raw, err := a.call(ctx, "threads.send", out)
 	if err != nil {
@@ -84,8 +88,11 @@ func (a *adapter) send(ctx context.Context, p phoneSend) (json.RawMessage, error
 	if json.Unmarshal(raw, &sent) != nil || sent.ThreadID == "" || sent.MessageID == "" {
 		return nil, errors.New("invalid send receipt")
 	}
-	for i, b := range files {
-		if err := a.cfg.Store.MapSentFile(a.ID, p.Space, sent.ThreadID, sent.MessageID, i, b.SHA256, b.Name); err != nil {
+	if err := a.cfg.Store.BindOutbox(a.ID, p.Space, p.Key, sent.ThreadID, sent.MessageID); err != nil {
+		return nil, err
+	}
+	for _, file := range files {
+		if err := a.cfg.Store.MapSentFile(a.ID, p.Space, sent.ThreadID, sent.MessageID, file.Position, file.SHA256, file.Name); err != nil {
 			return nil, err
 		}
 	}
@@ -158,7 +165,11 @@ func (a *adapter) restore(ref threadRef, m object) error {
 	if json.Unmarshal(m["id"], &id) != nil || id == "" || json.Unmarshal(m["segments"], &parts) != nil || parts == nil {
 		return errors.New("invalid message")
 	}
-	saved, err := a.cfg.Store.MessageFiles(a.ID, ref.Space, ref.Thread, id)
+	sent, err := a.cfg.Store.OutboxFiles(a.ID, ref.Space, ref.Thread, id)
+	if err != nil {
+		return err
+	}
+	saved, err := a.savedFiles(messageRef{ref, id}, sent)
 	if err != nil {
 		return err
 	}
@@ -172,11 +183,7 @@ func (a *adapter) restore(ref threadRef, m object) error {
 		return err
 	}
 	saved = saved[n:]
-	var outbox outboxNames
-	if string(m["role"]) == `"owner"` { // Only the owner's files go through the outbox.
-		outbox = newOutboxNames(filepath.Join(a.cfg.Home, "outbox"), saved)
-	}
-	segments, err := align(parts, saved, outbox)
+	segments, err := align(parts, saved, newOutboxNames(filepath.Join(a.cfg.Home, "outbox"), sent))
 	if err != nil {
 		return err
 	}
@@ -213,4 +220,27 @@ func (a *adapter) restore(ref threadRef, m object) error {
 		m["segments"] = data
 	}
 	return err
+}
+
+// savedFiles returns the stored files of a message, which include all files it was sent with, even while the
+// send has not returned.
+func (a *adapter) savedFiles(ref messageRef, sent []blobs.OutboxFile) ([]blobs.MessageFile, error) {
+	saved, err := a.cfg.Store.MessageFiles(a.ID, ref.Space, ref.Thread, ref.id)
+	if err != nil {
+		return nil, err
+	}
+	complete := true
+	for _, file := range sent {
+		if slices.ContainsFunc(saved, func(s blobs.MessageFile) bool { return s.Position == file.Position }) {
+			continue
+		}
+		complete = false
+		if err := a.cfg.Store.MapMessageFile(a.ID, ref.Space, ref.Thread, ref.id, file.Position, file.SHA256, file.Name); err != nil {
+			return nil, err
+		}
+	}
+	if complete {
+		return saved, nil
+	}
+	return a.cfg.Store.MessageFiles(a.ID, ref.Space, ref.Thread, ref.id)
 }

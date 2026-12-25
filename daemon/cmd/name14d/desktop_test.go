@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,5 +92,41 @@ func TestRealDoriDockDesktopAttachmentSurvivesMoveAndRestart(t *testing.T) {
 		}) {
 			return
 		}
+	}
+}
+
+// The daemon never wrote an outbox copy for these messages, so names that look like one are the owner's words.
+func TestRealDoriDockDesktopCaptionStays(t *testing.T) {
+	bin := os.Getenv("DORI_DOCK_BIN")
+	if bin == "" {
+		t.Skip("DORI_DOCK_BIN is not set")
+	}
+	// The adapter shortens a path to its last component before the daemon sees it.
+	const caption = "Compare 0-minutes.txt with minutes.txt"
+	for name, dir := range map[string]string{"name": "", "path without a send key": "outbox/777777777777777777777777777777777777"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+			defer cancel()
+			home := t.TempDir()
+			dock := dockSettings(t, home)
+			src := filepath.Join(t.TempDir(), "minutes.txt")
+			check(t, os.WriteFile(src, []byte("minutes from desktop"), 0600))
+			text := caption
+			if dir != "" {
+				text = strings.Replace(caption, "0-minutes.txt", filepath.Join(home, dir, "0-minutes.txt"), 1)
+			}
+			out, err := exec.CommandContext(ctx, bin, "api", "send", "--dori", "t", "--text", text, "--source", "text", "--attach", src, "--message-id", sharingID).CombinedOutput()
+			if err != nil {
+				t.Fatalf("desktop send: %v %s", err, out)
+			}
+			p := mountHistory(t, ctx, home)
+			file := fmt.Sprintf("[minutes.txt %x]", sha256.Sum256([]byte("minutes from desktop")))
+			checkRefreshes(t, p, sharingID, "owner", "before the move", []string{caption + "\n", file})
+
+			attachments := filepath.Join(dock, "t", "attachments")
+			check(t, os.Rename(attachments, attachments+".moved"))
+			// dori-dock now has the path of the copy in the text, which stays too.
+			checkRefreshes(t, p, sharingID, "owner", "after the move", []string{caption + "\nminutes.txt", file})
+		})
 	}
 }

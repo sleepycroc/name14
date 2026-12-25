@@ -46,7 +46,19 @@ CREATE TABLE IF NOT EXISTS message_files (
 	sha256     TEXT NOT NULL REFERENCES blobs (sha256),
 	name       TEXT NOT NULL,
 	PRIMARY KEY (app, space, thread, message_id, position)
-);`
+);
+CREATE TABLE IF NOT EXISTS outbox_files (
+	app        TEXT NOT NULL,
+	space      TEXT NOT NULL,
+	send_key   TEXT NOT NULL,
+	position   INTEGER NOT NULL,
+	sha256     TEXT NOT NULL REFERENCES blobs (sha256),
+	name       TEXT NOT NULL,
+	thread     TEXT, -- NULL, like message_id, until the send returns
+	message_id TEXT,
+	PRIMARY KEY (app, space, send_key, position)
+);
+CREATE INDEX IF NOT EXISTS outbox_files_message ON outbox_files (app, space, thread, message_id);`
 
 // Blob describes a stored file. Its JSON form is the wire contract's blob.
 type Blob struct {

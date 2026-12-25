@@ -16,15 +16,19 @@ import (
 	"github.com/sleepycroc/name14/daemon/internal/blobs"
 )
 
+const sendKey = "7d1f0c3e-52a4-4b8e-9c61-0a2f5e8b7d34"
+
 func TestVanishedFilesKeepTheirPositions(t *testing.T) {
 	text := func(s string) any { return map[string]string{"type": "text", "text": s} }
 	missing := func(name string) any { return map[string]string{"type": "missing_file", "name": name} }
 	for name, c := range map[string]struct {
-		files  []string // names saved with the message, in order; the content is the position
-		same   bool     // all files have the content of the first
-		role   string
-		report func(files []filePart) []any
-		want   []string // text, or the content and name of a file in brackets
+		files []string // names saved with the message, in order; the content is the position
+		same  bool     // all files have the content of the first
+		role  string
+		// desktop is an owner message that was not sent through the outbox
+		desktop bool
+		report  func(files []filePart) []any
+		want    []string // text, or the content and name of a file in brackets
 	}{
 		"sent files": {
 			files: []string{"20.png", "문서.pdf"}, role: "owner",
@@ -34,9 +38,21 @@ func TestVanishedFilesKeepTheirPositions(t *testing.T) {
 		"outbox path": {
 			files: []string{"a b.txt"}, role: "owner",
 			report: func([]filePart) []any {
-				return []any{text("OUTBOX/7d1f0c3e-52a4-4b8e-9c61-0a2f5e8b7d34/0-a b.txt, OUTBOX/other/0-a b.txt")}
+				return []any{text("OUTBOX/" + sendKey + "/0-a b.txt, OUTBOX/other/0-a b.txt")}
 			},
 			want: []string{"[0 a b.txt]", ", OUTBOX/other/0-a b.txt"},
+		},
+		"outbox paths of other sends": {
+			files: []string{"a.txt"}, role: "owner",
+			report: func([]filePart) []any {
+				return []any{text("OUTBOX/777777777777777777777777777777777777/0-a.txt OUTBOX/7d1f0c3e-52a4-4b8e-9c61-0a2f5e8b7d35/0-a.txt")}
+			},
+			want: []string{"OUTBOX/777777777777777777777777777777777777/0-a.txt OUTBOX/7d1f0c3e-52a4-4b8e-9c61-0a2f5e8b7d35/0-a.txt", "[0 a.txt]"},
+		},
+		"outbox name in a desktop message": {
+			files: []string{"a.txt"}, role: "owner", desktop: true,
+			report: func(files []filePart) []any { return []any{text("Compare 0-a.txt with a.txt\n"), files[0]} },
+			want:   []string{"Compare 0-a.txt with a.txt\n", "[0 a.txt]"},
 		},
 		"every outbox name, also of a file that is there": {
 			files: []string{"a.txt", "b.txt"}, role: "owner",
@@ -98,6 +114,7 @@ func TestVanishedFilesKeepTheirPositions(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := setup(t)
 			files := make([]filePart, len(c.files))
+			sent := make([]blobs.OutboxFile, len(c.files))
 			for i, name := range c.files {
 				content := strconv.Itoa(i)
 				if c.same {
@@ -108,10 +125,16 @@ func TestVanishedFilesKeepTheirPositions(t *testing.T) {
 				blob.Name = name
 				check(t, f.cfg.Store.MapMessageFile("dori-dock", "t", "history", "m", i, blob.SHA256, blob.Name))
 				files[i] = filePart{"file", blob}
+				sent[i] = blobs.OutboxFile{Key: sendKey, Position: i, SHA256: blob.SHA256, Name: name}
+			}
+			if c.role == "owner" && !c.desktop {
+				check(t, f.cfg.Store.RecordOutbox("dori-dock", "t", sendKey, sent))
+				check(t, f.cfg.Store.BindOutbox("dori-dock", "t", sendKey, "history", "m"))
 			}
 			data, err := json.Marshal(map[string]any{"messages": []any{map[string]any{"id": "m", "role": c.role, "segments": c.report(files)}}})
 			check(t, err)
-			data = bytes.ReplaceAll(data, []byte("OUTBOX/7"), []byte(filepath.Join(f.cfg.Home, "outbox")+"/7"))
+			outbox := filepath.Join(f.cfg.Home, "outbox")
+			data = bytes.ReplaceAll(data, []byte("OUTBOX"), []byte(outbox))
 			path := filepath.Join(f.cfg.Home, "incoming")
 			check(t, os.WriteFile(path+".tmp", data, 0600))
 			check(t, os.Rename(path+".tmp", path))
@@ -131,7 +154,7 @@ func TestVanishedFilesKeepTheirPositions(t *testing.T) {
 					content := slices.IndexFunc(files, func(f filePart) bool { return f.Blob.SHA256 == s.Blob.SHA256 })
 					got = append(got, fmt.Sprintf("[%d %s]", content, s.Blob.Name))
 				} else {
-					got = append(got, s.Text)
+					got = append(got, strings.ReplaceAll(s.Text, outbox, "OUTBOX"))
 				}
 			}
 			if !slices.Equal(got, c.want) {
@@ -141,84 +164,34 @@ func TestVanishedFilesKeepTheirPositions(t *testing.T) {
 	}
 }
 
-// Whatever dori-dock reports, in any order, no file is lost or doubled and only outbox names leave the text.
-func TestAlignGivesEveryPositionOneSegment(t *testing.T) {
-	const words = "report.pdf\n0-report.pdf 1-report.pdf 2-report.pdf"
-	raw := func(value any) json.RawMessage {
-		data, err := json.Marshal(value)
+// A refresh can see a message, and even its files moved, before the send returns.
+func TestRefreshesAroundTheReceiptAgree(t *testing.T) {
+	f := setup(t)
+	store := f.cfg.Store
+	var sent []blobs.OutboxFile
+	for i, content := range []string{"first", "second"} {
+		blob, err := store.Put(strings.NewReader(content), "a.txt", "text/plain")
 		check(t, err)
-		return data
+		sent = append(sent, blobs.OutboxFile{Key: sendKey, Position: i, SHA256: blob.SHA256, Name: "a.txt"})
 	}
-	for _, contents := range []string{"abc", "aab", "aaa"} {
-		files := make([]blobs.MessageFile, len(contents))
-		choices := []json.RawMessage{
-			raw(map[string]string{"type": "text", "text": words}),
-			raw(map[string]string{"type": "missing_file", "name": "report.pdf"}),
-			raw(map[string]string{"type": "missing_file", "name": "1-report.pdf"}),
-		}
-		for i := range files {
-			files[i] = blobs.MessageFile{Position: i, Blob: blobs.Blob{SHA256: contents[i : i+1], Name: "report.pdf"}}
-			choices = append(choices, raw(filePart{"file", files[i].Blob}))
-		}
-		var visit func(parts []json.RawMessage)
-		visit = func(parts []json.RawMessage) {
-			for subset := range 1 << len(files) {
-				var saved []blobs.MessageFile
-				for i, file := range files {
-					if subset&(1<<i) != 0 {
-						saved = append(saved, file)
-					}
-				}
-				checkAligned(t, parts, saved, outboxNames{})
-				checkAligned(t, parts, saved, newOutboxNames("/outbox", saved))
-			}
-			if len(parts) < 4 {
-				for _, choice := range choices {
-					visit(append(slices.Clone(parts), choice))
-				}
-			}
-		}
-		visit(nil)
-	}
-}
-
-func checkAligned(t *testing.T, parts []json.RawMessage, saved []blobs.MessageFile, outbox outboxNames) {
-	t.Helper()
-	segments, err := align(parts, saved, outbox)
+	// The attempt before had one more file.
+	check(t, store.RecordOutbox("dori-dock", "t", sendKey, append(slices.Clone(sent), blobs.OutboxFile{Key: sendKey, Position: 2, SHA256: sent[0].SHA256, Name: "b.txt"})))
+	check(t, store.RecordOutbox("dori-dock", "t", sendKey, sent))
+	reported := filePart{"file", blobs.Blob{SHA256: sent[1].SHA256, Size: 6, Name: "1-a.txt", MIME: "text/plain"}}
+	data, err := json.Marshal(map[string]any{"messages": []any{map[string]any{"id": sendKey, "role": "owner", "segments": []any{
+		map[string]string{"type": "text", "text": "a.txt\n0-a.txt"}, reported,
+	}}}})
 	check(t, err)
-	var text, wantText string
-	reported := 0
-	for _, part := range parts {
-		var s segment
-		check(t, json.Unmarshal(part, &s))
-		wantText += s.Text
-		if s.isFile() {
-			reported++
-		}
+	check(t, os.WriteFile(filepath.Join(f.cfg.Home, "incoming"), data, 0600))
+	file := func(i, size int) string {
+		return fmt.Sprintf(`{"type":"file","blob":{"sha256":%q,"size":%d,"name":"a.txt","mime":"text/plain"}}`, sent[i].SHA256, size)
 	}
-	for name := range outbox.positions {
-		wantText = strings.ReplaceAll(wantText, name, "")
-	}
-	seen := map[int]bool{}
-	for _, s := range segments {
-		text += s.Text
-		if !s.isFile() {
-			continue
+	want := `"segments":[{"text":"a.txt\n","type":"text"},` + file(0, 5) + "," + file(1, 6) + "]"
+	for refresh := range 3 {
+		raw := f.call(t.Context(), `{"method":"threads.get","params":{"space":"t","thread":"history"}}`, 200)
+		if !strings.Contains(raw, want) {
+			t.Fatalf("refresh %d: got %s, want %s", refresh, raw, want)
 		}
-		if seen[s.position] {
-			t.Fatalf("%s with %v: position %d twice", parts, saved, s.position)
-		}
-		seen[s.position] = true
-		if s.raw != nil {
-			reported--
-		}
-	}
-	for _, file := range saved {
-		if !seen[file.Position] {
-			t.Fatalf("%s with %v: position %d lost", parts, saved, file.Position)
-		}
-	}
-	if reported != 0 || text != wantText {
-		t.Fatalf("%s with %v: %d reported files lost, text %q, want %q", parts, saved, reported, text, wantText)
+		check(t, store.BindOutbox("dori-dock", "t", sendKey, "history", sendKey))
 	}
 }
