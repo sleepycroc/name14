@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/api_client.dart';
 import 'push_config.dart';
@@ -25,6 +26,7 @@ class PushNotificationController extends ChangeNotifier {
 
   static const String needsFirebaseMessage = '알림 설정 필요 (Mac에서 Firebase 설정)';
   static const String connectFailedMessage = '알림을 연결하지 못했어요. 앱을 다시 열면 다시 시도해요.';
+  static const String needsPairingMessage = '알림을 받으려면 Mac과의 연결을 끊고 다시 연결해 주세요.';
 
   final BridgeApiClient apiClient;
   final TargetPlatform _platform;
@@ -51,7 +53,7 @@ class PushNotificationController extends ChangeNotifier {
   PushThreadRoute? takePendingRoute() {
     final route = _pendingRoute;
     _pendingRoute = null;
-    final pairing = apiClient.pairing?.deviceId;
+    final pairing = apiClient.pairing?.pairingId;
     return pairing != null && route?.pairing == pairing ? route : null;
   }
 
@@ -63,7 +65,7 @@ class PushNotificationController extends ChangeNotifier {
       );
     } else if (_platform == TargetPlatform.android) {
       await _androidDriver.initialize(
-        currentPairing: () => apiClient.pairing?.deviceId,
+        currentPairing: () => apiClient.pairing,
         onNotificationTap: _handleTap,
       );
     }
@@ -87,17 +89,26 @@ class PushNotificationController extends ChangeNotifier {
   Future<void> sync() async {
     // Clearing an ended pairing deletes its token, so the next must wait.
     await _reset;
-    final pairing = apiClient.pairing?.deviceId;
-    if (_disposed ||
-        pairing == null ||
-        apiClient.phase != BridgeConnectionPhase.paired) {
+    if (_disposed || apiClient.phase != BridgeConnectionPhase.paired) {
+      return;
+    }
+    final record = apiClient.pairing;
+    final pairing = record?.pairingId;
+    if (pairing == null) {
+      // Every push would be dropped, so there is no use in registering.
+      _setStatus(needsPairingMessage);
       return;
     }
     if (_platform == TargetPlatform.android) {
       await _syncAndroid(++_syncRevision);
     } else {
       if (_platform == TargetPlatform.iOS) {
-        await _iosDriver.register(pairing);
+        try {
+          await _iosDriver.register(pairing: pairing, key: record?.pushKey);
+        } on PlatformException {
+          _setStatus(connectFailedMessage);
+          return;
+        }
       }
       await _postToken();
     }

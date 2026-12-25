@@ -32,36 +32,36 @@ type fcmRequest struct {
 
 // fcmMessage has no notification block: the app shows the notification itself.
 type fcmMessage struct {
-	Token   string     `json:"token"`
-	Data    fcmData    `json:"data"`
-	Android fcmAndroid `json:"android"`
-}
-
-// fcmData values are all strings because FCM accepts nothing else.
-type fcmData struct {
-	Title  string `json:"title"`
-	Body   string `json:"body"`
-	App    string `json:"app"`
-	Space  string `json:"space"`
-	Thread string `json:"thread"`
-	Seq    string `json:"seq"`
+	Token string `json:"token"`
+	// FCM accepts only string values.
+	Data    map[string]string `json:"data"`
+	Android fcmAndroid        `json:"android"`
 }
 
 type fcmAndroid struct {
 	Priority string `json:"priority"`
 }
 
-func (s *fcmSender) send(ctx context.Context, deviceToken string, n Notification) error {
+func fcmData(m message) map[string]string {
+	data := map[string]string{"title": alertTitle, "pairing": m.pairing}
+	if m.legacy == nil {
+		data["sealed"] = m.sealed
+		return data
+	}
+	data["body"] = ""
+	data["app"], data["space"], data["thread"] = m.legacy.app, m.legacy.space, m.legacy.thread
+	data["seq"] = strconv.FormatInt(m.legacy.seq, 10)
+	return data
+}
+
+func (s *fcmSender) send(ctx context.Context, m message) error {
 	accessToken, err := s.accessToken.get(ctx, s.cfg, s.client)
 	if err != nil {
 		return fmt.Errorf("get access token: %w", err)
 	}
 	payload, err := json.Marshal(fcmRequest{Message: fcmMessage{
-		Token: deviceToken,
-		Data: fcmData{
-			Title: n.Title, Body: n.Body,
-			App: n.App, Space: n.Space, Thread: n.Thread, Seq: strconv.FormatInt(n.Seq, 10),
-		},
+		Token:   m.token,
+		Data:    fcmData(m),
 		Android: fcmAndroid{Priority: "HIGH"},
 	}})
 	if err != nil {

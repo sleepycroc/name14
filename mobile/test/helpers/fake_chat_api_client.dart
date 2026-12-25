@@ -95,6 +95,7 @@ class FakeChatApiClient extends BridgeApiClient {
   @override
   PairingRecord? get pairing => const PairingRecord(
     deviceId: 'dev_test',
+    pairingId: 'pair_test',
     hosts: <String>['100.104.202.112'],
     port: 7414,
     fingerprint:

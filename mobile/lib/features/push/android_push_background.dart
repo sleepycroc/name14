@@ -43,27 +43,28 @@ Future<void> ensureAndroidFirebaseInitialized(AndroidPushConfig config) async {
   }
 }
 
-/// Shows the notification for a data-only FCM message, tagged with the pairing
-/// [currentPairing] returns, or nothing when the phone is not paired. The same
-/// message always gets the same notification id, so a repeated delivery
-/// replaces the first.
-Future<void> showAndroidNotificationForData(
+/// Shows the notification for a data-only FCM message, or nothing when the
+/// message is not for the pairing [currentPairing] returns or its key cannot
+/// decrypt it. The same message always gets the same notification id, so a
+/// repeated delivery replaces the first.
+Future<void> showAndroidNotification(
   FlutterLocalNotificationsPlugin plugin,
-  Map<String, dynamic> data,
-  FutureOr<String?> Function() currentPairing,
+  RemoteMessage message,
+  FutureOr<PairingRecord?> Function() currentPairing,
 ) async {
   final pairing = await currentPairing();
   if (pairing == null) {
     return;
   }
-  final notification = parseFcmNotificationPayload(data, pairing: pairing);
-  if (notification == null) {
+  final alert = await openFcmPush(message.data, pairing);
+  if (alert == null) {
     return;
   }
+  final id = (alert.route?.seq ?? message.messageId.hashCode) & 0x7fffffff;
   await plugin.show(
-    id: notification.notificationId,
-    title: notification.title,
-    body: notification.body,
+    id: id,
+    title: alert.title,
+    body: alert.body,
     notificationDetails: NotificationDetails(
       android: AndroidNotificationDetails(
         _channel.id,
@@ -74,16 +75,16 @@ Future<void> showAndroidNotificationForData(
         onlyAlertOnce: true,
       ),
     ),
-    payload: notification.serializedPayload,
+    payload: alert.route?.encode(),
   );
   // Unpairing cancels what is on screen, which misses one still being shown.
-  if (await currentPairing() != pairing) {
-    await plugin.cancel(id: notification.notificationId);
+  if ((await currentPairing())?.pairingId != pairing.pairingId) {
+    await plugin.cancel(id: id);
   }
 }
 
-/// The stored pairing's device id, or null when either store says it ended.
-Future<String?> _storedPairing() async {
+/// The stored pairing, or null when either store says it ended.
+Future<PairingRecord?> _storedPairing() async {
   final prefs = await SharedPreferences.getInstance();
   // This isolate outlives a message, and the app writes from another one.
   await prefs.reload();
@@ -92,7 +93,7 @@ Future<String?> _storedPairing() async {
       await secureStore.read(AppSettingsStore.unpairedKey) != null) {
     return null;
   }
-  return (await const PairingStore(secureStore).load())?.deviceId;
+  return const PairingStore(secureStore).load();
 }
 
 /// Runs in its own isolate when a message arrives while the app is not open.
@@ -112,5 +113,5 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 
   final plugin = FlutterLocalNotificationsPlugin();
   await initializeAndroidNotifications(plugin);
-  await showAndroidNotificationForData(plugin, message.data, _storedPairing);
+  await showAndroidNotification(plugin, message, _storedPairing);
 }

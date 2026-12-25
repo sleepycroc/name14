@@ -52,6 +52,7 @@ type Request struct {
 	PublicKey string `json:"publicKey"`
 	Name      string `json:"name"`
 	Platform  string `json:"platform"`
+	PushKey   string `json:"pushKey,omitempty"`
 	Retention struct {
 		Kind string          `json:"kind"`
 		Days json.RawMessage `json:"days,omitempty"`
@@ -60,6 +61,7 @@ type Request struct {
 type Response struct {
 	ID      registry.DeviceID `json:"deviceId"`
 	MacName string            `json:"macName"`
+	Pairing string            `json:"pairing"`
 }
 
 func (s Service) Pair(ctx context.Context, p Request) (Response, error) {
@@ -76,6 +78,13 @@ func (s Service) Pair(ctx context.Context, p Request) (Response, error) {
 	default:
 		return Response{}, bad
 	}
+	var pushKey []byte
+	if p.PushKey != "" {
+		pushKey, err = base64.StdEncoding.Strict().DecodeString(p.PushKey)
+		if err != nil || len(pushKey) != 32 {
+			return Response{}, bad
+		}
+	}
 	r := registry.Retention{Kind: p.Retention.Kind}
 	switch r.Kind {
 	case "idle":
@@ -89,6 +98,6 @@ func (s Service) Pair(ctx context.Context, p Request) (Response, error) {
 	default:
 		return Response{}, bad
 	}
-	id, err := s.Registry.Redeem(ctx, registry.Enrollment{Key: key, Name: p.Name, Platform: p.Platform, Retention: r, Hash: sha256.Sum256([]byte(p.Code))})
-	return Response{id, s.Host.Name}, err
+	device, err := s.Registry.Redeem(ctx, registry.Enrollment{Key: key, Name: p.Name, Platform: p.Platform, Retention: r, Hash: sha256.Sum256([]byte(p.Code)), PushKey: pushKey})
+	return Response{device.ID, s.Host.Name, device.Pairing}, err
 }

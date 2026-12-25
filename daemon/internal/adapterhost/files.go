@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
@@ -26,19 +26,18 @@ type sendFields struct {
 type phoneSend struct {
 	sendFields
 	Attachments []string `json:"attachments"`
+	// Names holds each attachment's name in this message. Without it, attachments get their stored names.
+	Names []string `json:"attachmentNames"`
 }
 type adapterSend struct {
 	sendFields
 	Paths []string `json:"attachmentPaths"`
 }
 
-var (
-	uuid   = regexp.MustCompile(`(?i)^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
-	digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
-)
+var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (p phoneSend) valid() bool {
-	if p.Space == "" || p.Thread != nil && *p.Thread == "" || p.Text == nil || p.Attachments == nil || !uuid.MatchString(p.Key) {
+	if p.Space == "" || p.Thread != nil && *p.Thread == "" || p.Text == nil || p.Attachments == nil || !blobs.IsUUID(p.Key) {
 		return false
 	}
 	if p.Source != "text" && p.Source != "voice" || strings.TrimSpace(*p.Text) == "" && len(p.Attachments) == 0 {
@@ -49,22 +48,34 @@ func (p phoneSend) valid() bool {
 			return false
 		}
 	}
-	return true
+	if p.Names == nil {
+		return true
+	}
+	return len(p.Names) == len(p.Attachments) &&
+		!slices.ContainsFunc(p.Names, func(name string) bool { return !blobs.ValidName(name) })
 }
 
 func (a *adapter) send(ctx context.Context, p phoneSend) (json.RawMessage, error) {
 	dir := filepath.Join(a.cfg.Home, "outbox", p.Key)
 	out := adapterSend{p.sendFields, make([]string, len(p.Attachments))}
-	files := make([]blobs.Blob, len(p.Attachments))
+	files := make([]blobs.OutboxFile, len(p.Attachments))
 	for i, sha := range p.Attachments {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		file, path, err := a.materialize(dir, i, sha)
+		name := ""
+		if p.Names != nil {
+			name = p.Names[i]
+		}
+		file, path, err := a.materialize(dir, i, sha, name)
 		if err != nil {
 			return nil, err
 		}
-		files[i], out.Paths[i] = file, path
+		files[i], out.Paths[i] = blobs.OutboxFile{Key: p.Key, Position: i, SHA256: sha, Name: file.Name}, path
+	}
+	// Recorded before the send, because a refresh can see the message before the send returns.
+	if err := a.cfg.Store.RecordOutbox(a.ID, p.Space, p.Key, files); err != nil {
+		return nil, err
 	}
 	raw, err := a.call(ctx, "threads.send", out)
 	if err != nil {
@@ -74,8 +85,11 @@ func (a *adapter) send(ctx context.Context, p phoneSend) (json.RawMessage, error
 	if json.Unmarshal(raw, &sent) != nil || sent.ThreadID == "" || sent.MessageID == "" {
 		return nil, errors.New("invalid send receipt")
 	}
-	for i, b := range files {
-		if err := a.cfg.Store.MapMessageFile(a.ID, p.Space, sent.ThreadID, sent.MessageID, i, b.SHA256, b.Name); err != nil {
+	if err := a.cfg.Store.BindOutbox(a.ID, p.Space, p.Key, sent.ThreadID, blobs.CanonicalID(sent.MessageID)); err != nil {
+		return nil, err
+	}
+	for _, file := range files {
+		if err := a.cfg.Store.MapSentFile(a.ID, p.Space, sent.ThreadID, sent.MessageID, file.Position, file.SHA256, file.Name); err != nil {
 			return nil, err
 		}
 	}
@@ -84,13 +98,17 @@ func (a *adapter) send(ctx context.Context, p phoneSend) (json.RawMessage, error
 
 // Publish a complete copy atomically: concurrent retries must never read a
 // partial file, and changes in the outbox must not mutate the durable blob.
-func (a *adapter) materialize(dir string, i int, sha string) (blobs.Blob, string, error) {
+// Without a name, the copy gets the stored one.
+func (a *adapter) materialize(dir string, i int, sha, name string) (blobs.Blob, string, error) {
 	b, src, err := a.cfg.Store.Get(sha)
 	if err != nil {
 		return b, "", err
 	}
 	defer src.Close()
-	b.Name = norm.NFC.String(b.Name)
+	if name == "" {
+		name = blobs.CleanName(b.Name)
+	}
+	b.Name = norm.NFC.String(name)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return b, "", err
 	}
@@ -98,7 +116,7 @@ func (a *adapter) materialize(dir string, i int, sha string) (blobs.Blob, string
 	if err != nil {
 		return b, "", err
 	}
-	path := filepath.Join(dir, fmt.Sprintf("%d-%s", i, b.Name))
+	path := filepath.Join(dir, outboxName(i, b.Name))
 	_, err = io.Copy(dst, src)
 	if err = errors.Join(err, dst.Close()); err == nil {
 		err = os.Rename(dst.Name(), path)
@@ -144,9 +162,11 @@ func (a *adapter) restore(ref threadRef, m object) error {
 	if json.Unmarshal(m["id"], &id) != nil || id == "" || json.Unmarshal(m["segments"], &parts) != nil || parts == nil {
 		return errors.New("invalid message")
 	}
-	// Positions count files (including missing ones), not interspersed text.
-	pos := 0
-	saved, err := a.cfg.Store.MessageFiles(a.ID, ref.Space, ref.Thread, id)
+	sent, err := a.cfg.Store.OutboxFiles(a.ID, ref.Space, ref.Thread, blobs.CanonicalID(id))
+	if err != nil {
+		return err
+	}
+	saved, err := a.savedFiles(messageRef{ref, id}, sent)
 	if err != nil {
 		return err
 	}
@@ -160,42 +180,33 @@ func (a *adapter) restore(ref threadRef, m object) error {
 		return err
 	}
 	saved = saved[n:]
-	for i, raw := range parts {
-		var part filePart
-		if err := json.Unmarshal(raw, &part); err != nil {
-			return err
-		}
-		if part.Type != "file" && part.Type != "missing_file" {
-			continue
-		}
+	segments, err := align(parts, saved, newOutboxNames(filepath.Join(a.cfg.Home, "outbox"), sent))
+	if err != nil {
+		return err
+	}
+	stored := make(map[int]blobs.Blob, len(saved))
+	for _, file := range saved {
+		stored[file.Position] = file.Blob
+	}
+	parts = parts[:0]
+	for _, s := range segments {
+		blob, ok := stored[s.position]
 		switch {
-		case len(saved) > 0 && saved[0].Position == pos:
-			part.Blob = saved[0].Blob
-			saved = saved[1:]
-		case part.Type == "file":
-			b := part.Blob
-			if err := a.cfg.Store.MapMessageFile(a.ID, ref.Space, ref.Thread, id, pos, b.SHA256, norm.NFC.String(b.Name)); err != nil {
+		case !s.isFile() || !ok && s.Type == "missing_file":
+			parts = append(parts, s.raw)
+			continue
+		case !ok:
+			var part filePart
+			if err := json.Unmarshal(s.raw, &part); err != nil {
 				return err
 			}
-		default:
-			pos++
-			continue
+			blob = part.Blob
+			if err := a.cfg.Store.MapMessageFile(a.ID, ref.Space, ref.Thread, id, s.position, blob.SHA256, norm.NFC.String(blob.Name)); err != nil {
+				return err
+			}
 		}
-		part.Blob.Name = norm.NFC.String(part.Blob.Name)
-		encoded, err := json.Marshal(filePart{"file", part.Blob})
-		if err != nil {
-			return err
-		}
-		parts[i] = encoded
-		pos++
-	}
-	// Moving the entire attachments directory also moves Dori's index.
-	// The CLI then emits plain text instead of a missing_file placeholder.
-	if pos == 0 && len(saved) == 0 {
-		return nil
-	}
-	for _, file := range saved {
-		encoded, err := json.Marshal(filePart{"file", file.Blob})
+		blob.Name = norm.NFC.String(blob.Name)
+		encoded, err := json.Marshal(filePart{"file", blob})
 		if err != nil {
 			return err
 		}
@@ -206,4 +217,27 @@ func (a *adapter) restore(ref threadRef, m object) error {
 		m["segments"] = data
 	}
 	return err
+}
+
+// savedFiles returns the stored files of a message, which include all files it was sent with, even while the
+// send has not returned.
+func (a *adapter) savedFiles(ref messageRef, sent []blobs.OutboxFile) ([]blobs.MessageFile, error) {
+	saved, err := a.cfg.Store.MessageFiles(a.ID, ref.Space, ref.Thread, ref.id)
+	if err != nil {
+		return nil, err
+	}
+	complete := true
+	for _, file := range sent {
+		if slices.ContainsFunc(saved, func(s blobs.MessageFile) bool { return s.Position == file.Position }) {
+			continue
+		}
+		complete = false
+		if err := a.cfg.Store.MapMessageFile(a.ID, ref.Space, ref.Thread, ref.id, file.Position, file.SHA256, file.Name); err != nil {
+			return nil, err
+		}
+	}
+	if complete {
+		return saved, nil
+	}
+	return a.cfg.Store.MessageFiles(a.ID, ref.Space, ref.Thread, ref.id)
 }

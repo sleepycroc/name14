@@ -179,6 +179,7 @@ void main() {
       expect(find.text('[동영상1] 재현영상.mp4'), findsOneWidget);
       expect(find.byKey(const Key('image_thumbnail_$imageSha')), findsOneWidget);
       expect(find.text('파일 없음 (삭제됨.log)'), findsOneWidget);
+      expect(find.textContaining('삭제됨.log'), findsOneWidget);
 
       // Nothing, the video included, downloads or opens before a tap.
       expect(client.downloadedShas, isEmpty);
@@ -268,4 +269,58 @@ void main() {
       expect(opener.openedFiles.last.$2, 'video/mp4');
     },
   );
+
+  testWidgets('a caption that names two equal files stays beside one token each', (
+    tester,
+  ) async {
+    const file = <String, dynamic>{
+      'type': 'file',
+      'blob': <String, dynamic>{
+        'sha256': imageSha,
+        'size': 442,
+        'name': 'report.png',
+        'mime': 'image/png',
+      },
+    };
+    final client = await FakeChatApiClient.create(
+      messagesByThread: <String, List<Map<String, dynamic>>>{
+        'th_1': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'm_copies',
+            'role': 'owner',
+            'source': 'text',
+            'createdAt': '2026-12-26T00:00:00Z',
+            'laneKey': null,
+            'segments': const <Map<String, dynamic>>[
+              <String, dynamic>{'type': 'text', 'text': 'report.png:\n'},
+              file,
+              <String, dynamic>{'type': 'text', 'text': '\n'},
+              file,
+            ],
+            'evidence': const <Map<String, dynamic>>[],
+          },
+        ],
+      },
+    );
+    addTearDown(client.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ThreadScreen(
+          apiClient: client,
+          space: 'work',
+          spaceName: '업무 Dori',
+          threadId: 'th_1',
+          attachmentOpener: _RecordingOpener(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('report.png:'), findsOneWidget);
+    expect(find.text('[이미지1] report.png'), findsOneWidget);
+    expect(find.text('[이미지2] report.png'), findsOneWidget);
+    expect(find.textContaining('report.png'), findsNWidgets(3));
+    expect(find.textContaining('파일 없음'), findsNothing);
+  });
 }

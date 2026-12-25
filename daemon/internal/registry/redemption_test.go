@@ -1,6 +1,7 @@
 package registry_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -30,16 +31,45 @@ func TestRedeemComparesDigestBytesAndConsumesOnlyMatchingRow(t *testing.T) {
 		}
 	}
 	e := registry.Enrollment{Key: make([]byte, 32), Name: "phone", Platform: "ios", Retention: registry.Retention{Kind: "forever"}, Hash: [32]byte([]byte(target))}
-	id, err := r.Redeem(ctx, e)
+	device, err := r.Redeem(ctx, e)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var used string
 	var remaining int
-	if err := r.DB().QueryRowContext(ctx, `SELECT code_hash,(SELECT count(*) FROM pairing_codes WHERE used_at IS NULL) FROM pairing_codes WHERE device_id=? AND used_at IS NOT NULL`, id).Scan(&used, &remaining); err != nil {
+	if err := r.DB().QueryRowContext(ctx, `SELECT code_hash,(SELECT count(*) FROM pairing_codes WHERE used_at IS NULL) FROM pairing_codes WHERE device_id=? AND used_at IS NOT NULL`, device.ID).Scan(&used, &remaining); err != nil {
 		t.Fatal(err)
 	}
 	if used != target || remaining != 2 {
 		t.Fatalf("wrong row consumed: remaining=%d", remaining)
+	}
+}
+
+func TestUpgradeGivesEachPairedDeviceItsOwnPairing(t *testing.T) {
+	ctx := t.Context()
+	home := t.TempDir()
+	old, err := registry.Open(ctx, home, clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = old.DB().ExecContext(ctx, `ALTER TABLE devices DROP COLUMN pairing;
+DELETE FROM schema_version WHERE name='device-pairing-v1';
+INSERT INTO devices(id,name,platform,public_key,created_at,last_seen_at,retention_kind,retention_seconds)
+VALUES('a','a','ios',x'01',0,0,'forever',0),('b','b','ios',x'02',0,0,'forever',0)`)
+	if err := errors.Join(err, old.DB().Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	upgraded, err := registry.Open(ctx, home, clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.DB().Close()
+	var distinct int
+	if err := upgraded.DB().QueryRowContext(ctx, `SELECT count(DISTINCT pairing) FROM devices WHERE length(pairing)=32`).Scan(&distinct); err != nil {
+		t.Fatal(err)
+	}
+	if distinct != 2 {
+		t.Fatalf("%d distinct pairings for 2 devices", distinct)
 	}
 }

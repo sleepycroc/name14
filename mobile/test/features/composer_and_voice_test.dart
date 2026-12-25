@@ -426,5 +426,6 @@ void main() {
     expect(client.sends.single.params['attachments'], <String>[
       client.uploadedBlobs.last.sha256,
     ]);
+    expect(client.sends.single.params['attachmentNames'], <String>['보냄.txt']);
   });
 }

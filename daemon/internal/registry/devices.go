@@ -98,7 +98,7 @@ type Revocation struct {
 
 func (r *Registry) Revoke(ctx context.Context, id DeviceID, v Revocation) error {
 	return r.deviceChange(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, "UPDATE devices SET revoked_at=?,revoked_by=? WHERE id=? AND revoked_at IS NULL", v.At.UnixNano(), v.By, id)
+		res, err := tx.ExecContext(ctx, "UPDATE devices SET revoked_at=?,revoked_by=?,push_key=NULL WHERE id=? AND revoked_at IS NULL", v.At.UnixNano(), v.By, id)
 		if err != nil {
 			return err
 		}
@@ -115,17 +115,13 @@ func (r *Registry) Revoke(ctx context.Context, id DeviceID, v Revocation) error 
 }
 
 func (r *Registry) deviceChange(ctx context.Context, change func(*sql.Tx) error) error {
-	err := r.Transaction(ctx, func(tx *sql.Tx) error {
+	return r.Commit(ctx, func(tx *sql.Tx) error {
 		if err := change(tx); err != nil {
 			return err
 		}
 		_, err := insertEvent(tx, Control("devices.changed", 0), r.clock.Now())
 		return err
 	})
-	if err == nil {
-		r.signal()
-	}
-	return err
 }
 
 type PushToken struct {

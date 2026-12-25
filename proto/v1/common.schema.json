@@ -6,6 +6,17 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{1,64}$"
     },
+    "pushKey": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "pattern": "^[A-Za-z0-9+/]{43}=$"
+    },
+    "sealedPush": {
+      "description": "base64 of the 12-byte nonce, the AES-256-GCM ciphertext of push-content and the 16-byte tag",
+      "type": "string",
+      "contentEncoding": "base64",
+      "minLength": 40
+    },
     "timestamp": {
       "type": "string",
       "format": "date-time"

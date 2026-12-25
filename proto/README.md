@@ -7,7 +7,8 @@ its adapters and the push services exchange.
 - `fixtures/<name>.json` or `fixtures/<name>.<variant>.json` is a sample of schema `<name>`.
   `daemon/proto_test.go` validates every fixture and requires at least one per schema.
 - v1 only grows. Clients must ignore fields and event types they do not know.
-- Fields that can be empty are sent as `null`, never left out. Only request fields marked optional may be omitted.
+- Fields that can be empty are sent as `null`, never left out. Only request fields marked optional, and `sealed` in
+  pushes, may be omitted.
 
 ## Transport
 
@@ -88,12 +89,33 @@ The envelope is `{seq, type, app, space, payload}`.
 - Mac file paths never appear: files are blobs, and a missing file keeps only its name.
 - `threads.send` needs non-blank `text` or at least one attachment (the SHA-256 of an uploaded blob).
   Omitting `thread` starts a new one. Repeating an `idempotencyKey` never sends twice.
+- `attachmentNames` gives each attachment its name in that message, in the order of `attachments`.
+  Without it, a file keeps the name it was first stored under.
+- File names, also in `X-Name14-Filename`, must not contain `/`, `\` or control characters.
 
 ## Push notifications
 
-- iOS receives `push-apns-payload`.
+- iOS receives `push-apns-payload`. `mutable-content` makes iOS run the app's notification service extension first.
 - For Android, the daemon posts `push-fcm-request` to FCM HTTP v1 (`messages:send`). It is a data-only message
   with priority `HIGH` and no `notification` block. The app receives `push-fcm-data` and shows the notification itself.
+- The only clear text for a phone with a push key is the title `Dori 작업 완료`. Which thread it is about is
+  `push-content`, encrypted in `sealed`.
+- `pairing` is a random 128-bit value the daemon creates for each device when it pairs. The phone receives it in
+  `pair-response`, and every push to that device repeats it (`name14.pairing` on iOS, `pairing` in the FCM data).
+- `pushKey` in `pair-request` is a 32-byte key the phone creates for that pairing.
+- `sealed` is the base64 of a random 12-byte nonce, the AES-256-GCM ciphertext of the `push-content` JSON and the
+  16-byte tag. The additional authenticated data is the UTF-8 text of `pairing`.
+  `fixtures/push-sealed.json` is a fixed test vector. Its key is public: never use it for a real device.
+- A phone that paired without `pushKey` gets no `sealed` field and shows the title alone. Its FCM data also carries
+  `app`, `space`, `thread` and `seq` in clear with an empty `body`: Android clients from before push keys show nothing
+  without `space` and `thread`, and silently replace an earlier alert without `seq`. The thread title is never sent.
+  Current clients ignore those fields, so tapping the alert opens the app, not a thread.
+- A phone that has a key does not accept a push without `sealed`. An app updated from a version that did not store
+  `pairing` accepts no push until it pairs again, and its settings say so.
+- The app does not show a push whose `pairing` is missing or different, or that it cannot decrypt, and ignores a tap
+  on one. A tap opens the thread named in the decrypted content.
+  While the iOS app is not in the foreground, its extension replaces such a push with a silent notice.
+  Removing it completely needs an entitlement that Apple grants on request.
 
 ## Adapter stdio
 

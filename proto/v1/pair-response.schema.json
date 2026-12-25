@@ -9,11 +9,15 @@
     "macName": {
       "type": "string",
       "minLength": 1
+    },
+    "pairing": {
+      "$ref": "common.schema.json#/$defs/opaqueId"
     }
   },
   "required": [
     "deviceId",
-    "macName"
+    "macName",
+    "pairing"
   ],
   "additionalProperties": false
 }

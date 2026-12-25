@@ -6,5 +6,6 @@
   "retention": {
     "kind": "idle",
     "days": 30
-  }
+  },
+  "pushKey": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
 }

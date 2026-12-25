@@ -12,14 +12,25 @@ type MessageFile struct {
 // The first mapping of a position wins, so a file stays what it was when the message was first seen.
 // It returns ErrNotFound if the blob is not stored.
 func (s *Store) MapMessageFile(app, space, thread, messageID string, position int, sha, name string) error {
+	// The no-op update makes an existing mapping count as a row, so zero rows means an unknown blob.
+	return s.mapFile("sha256 = message_files.sha256", app, space, thread, messageID, position, sha, name)
+}
+
+// MapSentFile is MapMessageFile for the sender of a message, who knows the real name: a refresh that saw
+// the message first may have recorded the name of the outbox copy. A different file keeps its mapping.
+func (s *Store) MapSentFile(app, space, thread, messageID string, position int, sha, name string) error {
+	return s.mapFile("name = CASE sha256 WHEN excluded.sha256 THEN excluded.name ELSE name END",
+		app, space, thread, messageID, position, sha, name)
+}
+
+func (s *Store) mapFile(onConflict, app, space, thread, messageID string, position int, sha, name string) error {
 	if err := validateName(name); err != nil {
 		return err
 	}
-	// The no-op update makes an existing mapping count as a row, so zero rows means an unknown blob.
 	result, err := s.db.Exec(`
 		INSERT INTO message_files (app, space, thread, message_id, position, sha256, name)
 		SELECT ?, ?, ?, ?, ?, sha256, ? FROM blobs WHERE sha256 = ?
-		ON CONFLICT (app, space, thread, message_id, position) DO UPDATE SET sha256 = message_files.sha256`,
+		ON CONFLICT (app, space, thread, message_id, position) DO UPDATE SET `+onConflict,
 		app, space, thread, messageID, position, name, sha)
 	if err != nil {
 		return fmt.Errorf("map message file: %w", err)

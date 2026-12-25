@@ -158,22 +158,34 @@ class AppSummary {
 class PairingRecord {
   const PairingRecord({
     required this.deviceId,
+    required this.pairingId,
     required this.hosts,
     required this.port,
     required this.fingerprint,
     required this.macName,
     required this.retention,
+    this.pushKey,
   });
 
   final String deviceId;
+
+  /// The random value every push for this pairing carries. Null for a pairing
+  /// made before the Mac sent one; such a phone accepts no pushes.
+  final String? pairingId;
   final List<String> hosts;
   final int port;
   final String fingerprint;
   final String macName;
   final RetentionPolicy retention;
 
+  /// base64 of the 32-byte key that decrypts pushes. Null for a pairing made
+  /// before phones sent one; its pushes only say that something finished.
+  final String? pushKey;
+
   Map<String, dynamic> toJson() => {
     'deviceId': deviceId,
+    'pairingId': pairingId,
+    'pushKey': pushKey,
     'hosts': hosts,
     'port': port,
     'fingerprint': fingerprint,
@@ -185,6 +197,8 @@ class PairingRecord {
     final rawHosts = json['hosts'] as List<dynamic>;
     return PairingRecord(
       deviceId: json['deviceId'] as String,
+      pairingId: json['pairingId'] as String?,
+      pushKey: json['pushKey'] as String?,
       hosts: List<String>.unmodifiable(rawHosts.map((e) => e as String)),
       port: (json['port'] as num).toInt(),
       fingerprint: (json['fingerprint'] as String).toLowerCase(),

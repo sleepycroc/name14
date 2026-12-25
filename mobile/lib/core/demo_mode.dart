@@ -133,6 +133,7 @@ class DemoBridgeApiClient extends BridgeApiClient {
 
   static const PairingRecord _demoPairing = PairingRecord(
     deviceId: 'demo_ios_01',
+    pairingId: 'demo',
     hosts: <String>['100.104.202.112'],
     port: 7414,
     fingerprint:
@@ -395,8 +396,9 @@ class DemoBridgeApiClient extends BridgeApiClient {
   @override
   Future<File> downloadBlobToCache(BlobMetadata blob) async {
     final file = File(
-      '${Directory.systemTemp.path}/name14_demo_${blob.sha256}_${blob.name}',
+      '${Directory.systemTemp.path}/name14_demo_${blob.sha256}/${blob.name}',
     );
+    await file.parent.create(recursive: true);
     await file.writeAsBytes(_tinyBluePng, flush: true);
     return file;
   }

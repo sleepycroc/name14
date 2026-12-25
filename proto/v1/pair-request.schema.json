@@ -22,6 +22,9 @@
     },
     "retention": {
       "$ref": "common.schema.json#/$defs/retention"
+    },
+    "pushKey": {
+      "$ref": "common.schema.json#/$defs/pushKey"
     }
   },
   "required": [

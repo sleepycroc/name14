@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -105,7 +106,9 @@ func (f fixture) pair(days int) phone {
 	status(f.t, w, 200)
 	var d pairing.Response
 	check(f.t, json.Unmarshal(w.Body.Bytes(), &d))
-	if d.ID == "" || d.MacName != "Mac" {
+	raw, err := hex.DecodeString(d.Pairing)
+	check(f.t, err)
+	if d.ID == "" || d.MacName != "Mac" || len(raw) != 16 {
 		f.t.Fatal(d)
 	}
 	a := phone{key: k, id: d.ID}
@@ -160,6 +163,38 @@ func TestPairRejectsInvalidExpiredAndDifferentKey(t *testing.T) {
 	f.c.Advance(5 * time.Minute)
 	for _, q := range []pairing.Request{p, unused} {
 		denied(t, f.request("POST pair", "", q), "unauthorized")
+	}
+}
+
+func TestPairKeepsThePushKeyOfTheLastTryUntilRevoked(t *testing.T) {
+	f := setup(t, false)
+	p, _ := f.enroll(30)
+	for _, key := range []string{"short", base64.StdEncoding.EncodeToString(make([]byte, 31))} {
+		p.PushKey = key
+		denied(t, f.request("POST pair", "", p), "unauthorized")
+	}
+	var d pairing.Response
+	stored := func() (key []byte) {
+		check(t, f.Registry.DB().QueryRow("SELECT push_key FROM devices WHERE id=?", d.ID).Scan(&key))
+		return key
+	}
+	// The phone makes a new key when it retries after a lost response.
+	for _, fill := range []byte{1, 2} {
+		key := bytes.Repeat([]byte{fill}, 32)
+		p.PushKey = base64.StdEncoding.EncodeToString(key)
+		w := f.request("POST pair", "", p)
+		status(t, w, 200)
+		check(t, json.Unmarshal(w.Body.Bytes(), &d))
+		if strings.Contains(w.Body.String(), p.PushKey) {
+			t.Error("the response repeats the push key")
+		}
+		if !bytes.Equal(stored(), key) {
+			t.Errorf("try %d: another key is stored", fill)
+		}
+	}
+	check(t, f.Auth.Revoke(t.Context(), d.ID, "test"))
+	if stored() != nil {
+		t.Error("the push key survived the revocation")
 	}
 }
 

@@ -23,9 +23,17 @@ CREATE TABLE push_tokens(device_id TEXT NOT NULL REFERENCES devices(id), provide
 CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,created_at INTEGER NOT NULL,type TEXT NOT NULL,app TEXT,space TEXT,payload JSON NOT NULL);
 CREATE TABLE session_nonces(digest BLOB PRIMARY KEY,expires_at INTEGER NOT NULL);`
 
+// Devices paired before this migration get a value their phone never received,
+// so those phones drop every push until they pair again.
+const pairingSchema = `ALTER TABLE devices ADD COLUMN pairing TEXT NOT NULL DEFAULT '';
+UPDATE devices SET pairing=lower(hex(randomblob(16)));`
+
+// NULL for a phone that paired without a push key.
+const pushKeySchema = `ALTER TABLE devices ADD COLUMN push_key BLOB;`
+
 type migration struct{ name, sql string }
 
-var migrations = []migration{{"core-v1", schema}}
+var migrations = []migration{{"core-v1", schema}, {"device-pairing-v1", pairingSchema}, {"device-push-key-v1", pushKeySchema}}
 
 // RegisterMigration adds a named, once-only migration at package initialization.
 func RegisterMigration(name, sql string) { migrations = append(migrations, migration{name, sql}) }
@@ -112,6 +120,15 @@ func closeRows(rows *sql.Rows) {
 	if err := rows.Close(); err != nil {
 		slog.Error("registry.rows.close", "error", err)
 	}
+}
+
+// Commit runs a transaction and wakes everyone waiting on Changes.
+func (r *Registry) Commit(ctx context.Context, fn func(*sql.Tx) error) error {
+	if err := r.Transaction(ctx, fn); err != nil {
+		return err
+	}
+	r.signal()
+	return nil
 }
 
 func (r *Registry) Transaction(ctx context.Context, fn func(*sql.Tx) error) error {
