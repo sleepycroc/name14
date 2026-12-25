@@ -82,6 +82,23 @@ class _FakeBridgeApiClient extends BridgeApiClient {
     }
     _fakeDevices = _fakeDevices.where((d) => d.id != deviceId).toList();
   }
+
+  @override
+  Future<Map<String, dynamic>> callApp(
+    String app,
+    String method,
+    Map<String, dynamic> params,
+  ) async {
+    return switch (method) {
+      'spaces.list' => <String, dynamic>{
+        'spaces': <Map<String, dynamic>>[
+          <String, dynamic>{'id': 'work', 'name': '업무', 'selected': true},
+        ],
+      },
+      'threads.list' => <String, dynamic>{'threads': <Map<String, dynamic>>[]},
+      _ => const <String, dynamic>{},
+    };
+  }
 }
 
 Future<_FakeBridgeApiClient> _buildFakeClient({
@@ -347,7 +364,7 @@ void main() {
       await tester.pumpWidget(Name14App(apiClient: client));
       await tester.pumpAndSettle();
 
-      expect(find.text('MacBook Pro에 연결됨'), findsOneWidget);
+      expect(find.text('아직 대화가 없습니다.'), findsOneWidget);
 
       await tester.tap(find.byTooltip('설정'));
       await tester.pumpAndSettle();

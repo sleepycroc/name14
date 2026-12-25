@@ -2,9 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/api_client.dart';
 import 'features/devices/devices_screen.dart';
-import 'features/home_placeholder.dart';
 import 'features/pairing/pairing_screen.dart';
 import 'features/settings/settings_screen.dart';
+import 'features/threads/threads_screen.dart';
 
 class Name14App extends StatefulWidget {
   const Name14App({
@@ -135,7 +135,7 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
       BridgeConnectionPhase.unpaired => PairingScreen(
         apiClient: widget.apiClient,
       ),
-      BridgeConnectionPhase.paired => HomePlaceholderScreen(
+      BridgeConnectionPhase.paired => ThreadsScreen(
         apiClient: widget.apiClient,
       ),
     };
