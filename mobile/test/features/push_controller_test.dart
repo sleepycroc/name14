@@ -410,11 +410,13 @@ void main() {
     'iOS stops pushes on unpairing and registers again on pairing',
     () async {
       final client = await _client();
-      final ios = _IosDriver();
+      final ios = _IosDriver()..tokenOnRegister = 'aa';
       await _controller(client, ios: ios).initialize();
       await client.unpair();
       client.completePairing(as: 'dev_new');
       await pumpEventQueue();
+      // Also when iOS hands out the same token again.
+      expect(client.postedPushTokens, [('apns', 'aa'), ('apns', 'aa')]);
       expect(ios.calls, ['register pair_test', 'stop', 'register pair_new']);
     },
   );

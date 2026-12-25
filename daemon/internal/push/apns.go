@@ -28,6 +28,8 @@ type apnsPayload struct {
 type apnsAPS struct {
 	Alert apnsAlert `json:"alert"`
 	Sound string    `json:"sound"`
+	// 1 makes iOS run the app's notification service extension, which hides pushes from other pairings.
+	MutableContent int `json:"mutable-content"`
 }
 
 type apnsAlert struct {
@@ -49,7 +51,7 @@ func (s *apnsSender) send(ctx context.Context, device DeviceToken, n Notificatio
 		return err
 	}
 	payload, err := json.Marshal(apnsPayload{
-		APS:    apnsAPS{Alert: apnsAlert{Title: n.Title, Body: n.Body}, Sound: "default"},
+		APS:    apnsAPS{Alert: apnsAlert{Title: n.Title, Body: n.Body}, Sound: "default", MutableContent: 1},
 		Name14: apnsName14{Pairing: device.Pairing, App: n.App, Space: n.Space, Thread: n.Thread, Seq: n.Seq},
 	})
 	if err != nil {

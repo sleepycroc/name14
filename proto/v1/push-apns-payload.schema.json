@@ -25,11 +25,15 @@
         },
         "sound": {
           "const": "default"
+        },
+        "mutable-content": {
+          "const": 1
         }
       },
       "required": [
         "alert",
-        "sound"
+        "sound",
+        "mutable-content"
       ],
       "additionalProperties": false
     },
