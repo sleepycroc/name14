@@ -115,7 +115,10 @@ name14 takes all of this from `dori-dock api messages` and reads none of dori-do
 
 Evidence can name a file relative to the profile's working folder in dori-dock. Such a file is shared only if it
 really is inside that folder: a path that leads out with `..` or through a link stays private, and the phone shows it
-as text. A full path in evidence is shared wherever it is.
+as text. A full path in evidence is shared wherever it is, except inside dori-dock's attachments directory.
+
+These rules compare the real files and folders, not how a path is written. One folder can have several paths, such as
+`/tmp` and `/private/tmp`.
 
 `managed` means that dori-dock recorded the copy in its own store and that the file is inside the real attachments
 directory. name14 trusts that store, including its attachment index: anyone who can write to it already runs as you

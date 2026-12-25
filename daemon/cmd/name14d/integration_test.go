@@ -50,7 +50,10 @@ func writeJSON(t *testing.T, path string, value any) {
 type fields map[string]any
 
 func dockSettings(t *testing.T, home string) string {
-	dock := t.TempDir()
+	return dockSettingsIn(t, home, t.TempDir())
+}
+
+func dockSettingsIn(t *testing.T, home, dock string) string {
 	t.Setenv("DORI_DOCK_HOME", dock)
 	t.Setenv("NAME14_HOME", home)
 	config := filepath.Join(dock, "config.json")

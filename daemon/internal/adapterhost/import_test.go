@@ -3,8 +3,11 @@ package adapterhost
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,23 +153,129 @@ func TestRelativeEvidenceGrantsStayInTheWorkingDirectory(t *testing.T) {
 	}
 }
 
-func TestConfinedRequiresCanonicalPathAndLocalDestination(t *testing.T) {
-	dir := t.TempDir()
-	copyPath := filepath.Join(dir, "copy")
-	check(t, os.WriteFile(copyPath, []byte("local"), 0600))
-	if !confined(dir, copyPath) {
-		t.Fatal("regular copy refused")
+// Every way to name a file, with every spelling of its path, must reach the same decision.
+func TestGrantsDoNotDependOnTheSpellingOfAPath(t *testing.T) {
+	f := setup(t)
+	home, err := filepath.EvalSymlinks(f.cfg.Home)
+	check(t, err)
+	real, alias := filepath.Join(home, "real"), filepath.Join(home, "alias")
+	check(t, os.MkdirAll(filepath.Join(real, "attachments", "copy"), 0700))
+	check(t, os.Symlink(real, alias))
+	for _, name := range []string{"attachments/copy/sent.txt", "attachments/copy/sibling.txt", "report.txt", "private.txt"} {
+		check(t, os.WriteFile(filepath.Join(real, name), []byte(name), 0600))
 	}
+	spellings := []string{real, alias}
+	if upper := filepath.Join(home, "REAL"); sameFile(upper, real) {
+		spellings = append(spellings, upper)
+	}
+	if data := "/System/Volumes/Data" + real; sameFile(data, real) {
+		spellings = append(spellings, data)
+	}
+	segment := func(path string, managed bool) map[string]any {
+		return map[string]any{"segments": []any{map[string]any{"type": "file", "path": path, "exists": true, "managed": managed}}}
+	}
+	evidence := func(value, path string) map[string]any {
+		return map[string]any{"evidence": []string{value}, "evidenceFiles": []any{map[string]any{"index": 0, "path": path, "exists": true, "managed": false}}}
+	}
+	routes := map[string]func(root, name string) map[string]any{
+		"segment": func(root, name string) map[string]any { return segment(filepath.Join(root, name), false) },
+		"full path": func(root, name string) map[string]any {
+			return evidence(filepath.Join(root, name), filepath.Join(root, name))
+		},
+		"file URL": func(root, name string) map[string]any {
+			return evidence("file://"+filepath.Join(root, name), filepath.Join(root, name))
+		},
+		"relative evidence": func(root, name string) map[string]any { return evidence(name, filepath.Join(root, name)) },
+	}
+	bin := filepath.Join(home, "test-cli")
+	check(t, os.WriteFile(bin, []byte("#!/bin/sh\ncat \"$DORI_DOCK_HOME/history.json\"\n"), 0700))
+	c := connection{manifest: Manifest{App: App{"dori-dock", "chat@1"}, Env: map[string]string{"DORI_DOCK_HOME": home, "DORI_DOCK_BIN": bin}}}
+	shared := func(store, path string, messages ...map[string]any) bool {
+		t.Helper()
+		var list []any
+		for i, message := range messages {
+			message["id"] = strconv.Itoa(i)
+			if message["role"] == nil {
+				message["role"] = "lane"
+			}
+			list = append(list, message)
+		}
+		data, err := json.Marshal(map[string]any{
+			"api": 1, "thread": map[string]string{"id": "T"}, "messages": list,
+			"attachmentsDirectory": filepath.Join(store, "attachments"), "workingDirectory": filepath.Dir(filepath.Dir(path)),
+		})
+		check(t, err)
+		check(t, os.WriteFile(filepath.Join(home, "history.json"), data, 0600))
+		_, err = c.importAllowed(t.Context(), f.cfg.Store, importParams{Path: path, threadRef: threadRef{"t", "T"}})
+		return err == nil
+	}
+	for _, store := range spellings {
+		for _, root := range spellings {
+			for route, message := range routes {
+				t.Run(fmt.Sprintf("%s store=%s file=%s", route, strings.TrimPrefix(store, home), strings.TrimPrefix(root, home)), func(t *testing.T) {
+					if name := "attachments/copy/sibling.txt"; shared(store, filepath.Join(root, name), message(root, name)) {
+						t.Error("a file beside a copy was shared")
+					}
+					if name := "report.txt"; !shared(store, filepath.Join(root, name), message(root, name)) {
+						t.Error("a file that a lane named was refused")
+					}
+				})
+			}
+			owner := segment(filepath.Join(store, "private.txt"), false)
+			owner["role"] = "owner"
+			if path := filepath.Join(root, "private.txt"); shared(store, path, owner, segment(path, false)) {
+				t.Errorf("the owner's %s was shared as %s", store, root)
+			}
+		}
+		// A profile directory that is itself a link is refused.
+		if path := filepath.Join(store, "attachments/copy/sent.txt"); shared(store, path, segment(path, true)) == (store == alias) {
+			t.Errorf("wrong decision for the copy in %s", store)
+		}
+	}
+}
+
+func TestUnreadableAttachmentsDirectorySharesNothing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	parent := t.TempDir()
+	attachments := filepath.Join(parent, "locked", "attachments")
+	check(t, os.MkdirAll(attachments, 0700))
+	report := filepath.Join(parent, "report.txt")
+	check(t, os.WriteFile(report, []byte("report"), 0600))
+	check(t, os.Chmod(filepath.Dir(attachments), 0))
+	t.Cleanup(func() { check(t, os.Chmod(filepath.Dir(attachments), 0700)) })
+	if _, err := history.Inside(attachments, report); err == nil {
+		t.Error("a directory that cannot be read was taken for being elsewhere")
+	}
+	if inside, err := history.Inside(filepath.Join(parent, "gone"), report); err != nil || inside {
+		t.Errorf("missing directory: %v %v", inside, err)
+	}
+}
+
+func sameFile(a, b string) bool {
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
+}
+
+func TestConfinedImportFollowsLinksBeforeItDecides(t *testing.T) {
+	f := setup(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "copy")
+	check(t, os.WriteFile(file, []byte("local"), 0600))
 	outside := filepath.Join(t.TempDir(), "other")
 	check(t, os.WriteFile(outside, []byte("unshared"), 0600))
-	link := filepath.Join(dir, "link")
-	check(t, os.Symlink(outside, link))
-	for _, candidate := range []string{outside, link, dir + "/folder/../copy", dir + "-other/copy"} {
-		if history.Within(dir, candidate) && candidate != link {
-			t.Errorf("accepted spelling %q", candidate)
-		}
-		if confined(dir, candidate) {
-			t.Errorf("accepted destination %q", candidate)
+	check(t, os.Symlink(outside, filepath.Join(dir, "out")))
+	check(t, os.Symlink(file, filepath.Join(dir, "in")))
+	for path, want := range map[string]bool{
+		file: true, filepath.Join(dir, "in"): true, outside: false, filepath.Join(dir, "out"): false, filepath.Join(dir, "gone"): false, dir: false, dir + "-other/copy": false,
+	} {
+		if _, err := importConfined(f.cfg.Store, dir, path); (err == nil) != want {
+			t.Errorf("%s: %v", path, err)
 		}
 	}
 }

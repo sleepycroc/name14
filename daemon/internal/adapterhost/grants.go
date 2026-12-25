@@ -19,15 +19,25 @@ import (
 
 // grants are the files that one page of a thread shares.
 type grants struct {
-	dir string // where dori-dock keeps its copies of attachments
-	// files maps each path to the directory it must really be in, or "" when it may be anywhere.
-	files map[string]string
+	dir   string // where dori-dock keeps its copies of attachments
+	files map[string]grant
 }
 
-func (g grants) add(path, root string) {
-	if current, ok := g.files[path]; !ok || current != "" {
-		g.files[path] = root
+type grant struct {
+	// managed marks dori-dock's own copy of an attachment. In its directory, nothing else is shared.
+	managed bool
+	// root is the directory the file must really be in, or "" when it may be anywhere.
+	root string
+}
+
+func (g grants) add(path string, added grant) {
+	if current, ok := g.files[path]; ok {
+		added.managed = added.managed || current.managed
+		if current.root == "" {
+			added.root = ""
+		}
 	}
+	g.files[path] = added
 }
 
 func (m Manifest) env(name string) string {
@@ -138,18 +148,12 @@ func (m Manifest) reported(ctx context.Context, p getParams) (grants, error) {
 			return grants{}, err
 		}
 	}
-	shared := grants{page.AttachmentsDirectory, map[string]string{}}
-	// Nothing in dori-dock's own directory is shared except the copies it vouches for.
-	grant := func(path, root string, managed bool) {
-		if managed || !history.Within(shared.dir, path) {
-			shared.add(path, root)
-		}
-	}
+	shared := grants{page.AttachmentsDirectory, map[string]grant{}}
 	share := history.SegmentPolicy()
 	for _, msg := range thread.Messages {
 		for _, s := range msg.Segments {
 			if s.Type == "file" && share(msg.Role, s.Path, s.Managed) && s.Exists && visible[msg.ID] {
-				grant(s.Path, "", s.Managed)
+				shared.add(s.Path, grant{managed: s.Managed})
 			}
 		}
 		if !visible[msg.ID] || (msg.Role != "dori" && msg.Role != "lane") {
@@ -162,14 +166,14 @@ func (m Manifest) reported(ctx context.Context, p getParams) (grants, error) {
 				continue
 			}
 			if path := history.RelativeFile(msg.Evidence[file.Index], file.Path, page.WorkingDirectory); path != "" {
-				grant(path, page.WorkingDirectory, file.Managed)
+				shared.add(path, grant{file.Managed, page.WorkingDirectory})
 			}
 		}
 		for _, item := range msg.Evidence {
 			if filepath.IsAbs(item) {
-				grant(item, "", managed[item])
+				shared.add(item, grant{managed: managed[item]})
 			} else if u, err := url.Parse(item); err == nil && u.Scheme == "file" && (u.Host == "" || u.Host == "localhost") {
-				grant(u.Path, "", managed[u.Path])
+				shared.add(u.Path, grant{managed: managed[u.Path]})
 			}
 		}
 	}

@@ -7,7 +7,6 @@ import (
 	"mime"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/sleepycroc/name14/adapters/dori-dock/history"
@@ -62,30 +61,20 @@ func (c *connection) importAllowed(ctx context.Context, store *blobs.Store, p im
 	if err != nil || scope.ctx.Err() != nil || ctx.Err() != nil {
 		return blobs.Blob{}, errDenied
 	}
-	root, ok := shared.files[p.Path]
-	switch {
-	case !ok:
+	granted, ok := shared.files[p.Path]
+	if !ok {
 		return blobs.Blob{}, errDenied
-	case history.Within(shared.dir, p.Path):
+	}
+	attachment, err := history.Inside(shared.dir, p.Path)
+	switch {
+	case err != nil || attachment != granted.managed:
+		return blobs.Blob{}, errDenied
+	case attachment:
 		return importAttachment(store, shared.dir, p.Path)
-	case root != "":
-		return importConfined(store, root, p.Path)
+	case granted.root != "":
+		return importConfined(store, granted.root, p.Path)
 	}
 	return store.ImportPath(p.Path)
-}
-
-// confined validates existing files. importConfined still opens through os.Root
-// so the check here is not relied on for confinement during the actual read.
-func confined(dir, path string) bool {
-	if !history.Within(dir, path) {
-		return false
-	}
-	root, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return false
-	}
-	real, err := filepath.EvalSymlinks(path)
-	return err == nil && history.Within(root, real)
 }
 
 func importAttachment(store *blobs.Store, dir, path string) (blobs.Blob, error) {
@@ -99,14 +88,25 @@ func importAttachment(store *blobs.Store, dir, path string) (blobs.Blob, error) 
 	return importConfined(store, dir, path)
 }
 
-// importConfined imports a file that must not lead out of dir. It opens the file through the root handle rather
-// than re-opening by path.
+// importConfined imports a file that must not lead out of dir. It opens the file through a root handle, so the
+// check before is not relied on for confinement during the actual read.
 func importConfined(store *blobs.Store, dir, path string) (blobs.Blob, error) {
-	if !confined(dir, path) {
+	if inside, err := history.Inside(dir, path); err != nil || !inside {
 		return blobs.Blob{}, errDenied
 	}
-	rel := strings.TrimPrefix(path, dir+string(filepath.Separator))
-	root, err := os.OpenRoot(dir)
+	directory, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return blobs.Blob{}, err
+	}
+	file, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return blobs.Blob{}, err
+	}
+	rel, err := filepath.Rel(directory, file)
+	if err != nil {
+		return blobs.Blob{}, err
+	}
+	root, err := os.OpenRoot(directory) // It refuses a rel that leads out.
 	if err != nil {
 		return blobs.Blob{}, err
 	}
@@ -114,10 +114,10 @@ func importConfined(store *blobs.Store, dir, path string) (blobs.Blob, error) {
 	if info, err := root.Stat(rel); err != nil || !info.Mode().IsRegular() {
 		return blobs.Blob{}, errDenied
 	}
-	file, err := root.Open(rel)
+	opened, err := root.Open(rel)
 	if err != nil {
 		return blobs.Blob{}, err
 	}
-	defer file.Close()
-	return store.Put(file, blobs.CleanName(filepath.Base(rel)), mime.TypeByExtension(filepath.Ext(rel)))
+	defer opened.Close()
+	return store.Put(opened, blobs.CleanName(filepath.Base(path)), mime.TypeByExtension(filepath.Ext(path)))
 }

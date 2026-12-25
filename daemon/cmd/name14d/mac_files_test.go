@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,6 +90,59 @@ func TestRealDoriDockRelativeEvidence(t *testing.T) {
 	}
 	if w := p.request("GET", "blobs/"+digestOf("outside.txt"), ""); w.Code != http.StatusNotFound {
 		t.Errorf("a file outside the working directory: %d", w.Code)
+	}
+}
+
+// macOS reaches the temporary directory through a link, and dori-dock can report its attachments and the working
+// directory with different spellings of one folder.
+func TestRealDoriDockUnmanagedSiblingStaysPrivateUnderEverySpelling(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	cli := doriDock(t, ctx)
+	home := t.TempDir()
+	linked := t.TempDir()
+	real, err := filepath.EvalSymlinks(linked)
+	check(t, err)
+	if linked == real {
+		t.Skip("the temporary directory is not behind a link")
+	}
+	dock := dockSettingsIn(t, home, real)
+	source := filepath.Join(t.TempDir(), "ok.txt")
+	check(t, os.WriteFile(source, []byte("ok"), 0600))
+	cli("api", "send", "--dori", "t", "--text", "Attached", "--attach", source, "--message-id", sharingID)
+	copies, err := filepath.Glob(filepath.Join(dock, "t", "attachments", "*", "ok.txt"))
+	check(t, err)
+	if len(copies) != 1 {
+		t.Fatalf("copies: %q", copies)
+	}
+	sibling, err := filepath.Rel(real, filepath.Join(filepath.Dir(copies[0]), "unrelated.txt"))
+	check(t, err)
+	check(t, os.WriteFile(filepath.Join(real, sibling), []byte("new sibling"), 0600))
+	check(t, os.WriteFile(filepath.Join(real, "report.txt"), []byte("report"), 0600))
+	lanes := filepath.Join(dock, "state", "lanes")
+	check(t, os.MkdirAll(lanes, 0700))
+	for i, evidence := range []string{"report.txt", sibling, filepath.Join(real, sibling), filepath.Join(linked, sibling), "file://" + filepath.Join(linked, sibling)} {
+		key := fmt.Sprintf("lane-%d", i)
+		writeJSON(t, filepath.Join(lanes, key+".json"), fields{
+			"key": key, "title": "Proof", "thread": "dock:" + sharingID, "openedAt": "2026-12-25T00:00:00Z", "claim": fields{"evidence": evidence},
+		})
+	}
+	cli("api", "threads", "--dori", "t")
+	var roots struct{ AttachmentsDirectory, WorkingDirectory string }
+	check(t, json.Unmarshal(cli("api", "messages", "--dori", "t", "--thread", sharingID), &roots))
+	if strings.HasPrefix(roots.AttachmentsDirectory, roots.WorkingDirectory) {
+		t.Fatalf("both roots have one spelling, so this proves nothing: %+v", roots)
+	}
+
+	p := mountHistory(t, ctx, home)
+	page := p.pages(t, sharingID, nil)[0]
+	if files := page.files(); !maps.Equal(files, map[string]string{digestOf("ok"): "ok.txt"}) {
+		t.Errorf("attachments: %v", files)
+	}
+	for contents, status := range map[string]int{"ok": http.StatusOK, "report": http.StatusOK, "new sibling": http.StatusNotFound} {
+		if w := p.request("GET", "blobs/"+digestOf(contents), ""); w.Code != status {
+			t.Errorf("download of %q: %d, want %d", contents, w.Code, status)
+		}
 	}
 }
 
