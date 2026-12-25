@@ -131,6 +131,46 @@ new_case
 relink bin/name14d "$name14_home/name14d"
 refuses 'a program linked into the name14 home' "$real" RUN_TMP="$run" "$setup"
 
+# A link to another place in the run is allowed, so what lies behind it needs the same checks.
+new_case
+mkdir "$run/profile"
+relink dori/qa ../profile
+accepts 'dori/qa linked to a directory in the run' RUN_TMP="$run" "$setup"
+new_case
+mkdir "$run/profile"
+relink dori/qa ../profile
+ln -s "$home/.dori-work/state" "$run/profile/state"
+refuses 'dori/qa linked in the run, with its state linked to a Dori state directory' "$real" RUN_TMP="$run" "$setup"
+new_case
+mkdir -p "$run/profile/state"
+relink dori/qa2 ../profile
+ln -s "$home/.dori/state/lanes" "$run/profile/state/lanes"
+refuses 'dori/qa2 linked in the run, with its lanes linked to Dori lanes' "$real" RUN_TMP="$run" "$setup"
+new_case
+mkdir "$run/hop"
+ln -s "$run/hop" "$run/profile"
+relink dori/qa ../profile
+ln -s "$home/.dori/new" "$run/hop/state"
+refuses 'dori/qa linked twice in the run, with its state linked to a missing Dori directory' "$real" RUN_TMP="$run" "$setup"
+new_case
+relink dori/qa/state/lanes "$home/.dori/state/lanes"
+refuses 'a lanes directory linked to Dori lanes' "$real" RUN_TMP="$run" "$setup"
+new_case
+mkdir "$run/state"
+ln -s "$home/.dori/state/lanes" "$run/state/lanes"
+edit_json dori/qa/config.json ".stateDir = \"$run/state\""
+refuses 'a stateDir elsewhere in the run, with its lanes linked to Dori lanes' "$real" RUN_TMP="$run" "$setup"
+new_case
+mkdir "$run/profile"
+ln -s "$run/profile" "$run/dd/qa"
+ln -s "$home/.dori-dock/qa" "$run/profile/attachments"
+refuses 'dd/qa linked in the run, with its attachments linked to the dori-dock home' "$real" RUN_TMP="$run" "$setup"
+new_case
+mkdir "$run/profile"
+relink dori/qa ../profile
+ln -s "$tmp/elsewhere" "$run/profile/state"
+refuses 'dori/qa linked in the run, with its state linked out of it' "$outside" RUN_TMP="$run" "$setup"
+
 new_case
 relink dd "$tmp/elsewhere"
 refuses 'dd linked out of the run' "$outside" RUN_TMP="$run" "$setup"

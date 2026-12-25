@@ -39,11 +39,10 @@ guard_run_dir "$run_tmp"
 export RUN_TMP=$run_tmp DORI_DOCK_HOME=$run_tmp/dd NAME14_HOME=$run_tmp/n14
 
 touch "$run_tmp/$run_marker"
-mkdir -p "$run_tmp/dd" "$run_tmp/n14" "$run_tmp/bin"
+for dir in "${setup_dirs[@]}"; do mkdir -p "$run_tmp/$dir"; done
 chmod 700 "$run_tmp/n14"
 
 for id in qa qa2; do
-	mkdir -p "$run_tmp/dori/$id/state/lanes"
 	if [[ ! -f $run_tmp/dori/$id/config.json ]]; then
 		jq -n --arg dir "$run_tmp/dori/$id/state" '{stateDir: $dir}' >"$run_tmp/dori/$id/config.json"
 	fi

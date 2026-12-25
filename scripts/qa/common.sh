@@ -64,45 +64,77 @@ refuse_real_home() {
 	done
 }
 
-# refuse_outside RUN PATH fails unless PATH leads to a place inside the run directory RUN.
-refuse_outside() {
+# What setup.sh creates, relative to RUN_TMP. The guard checks these lists, so a new directory or file belongs here.
+setup_dirs=(dd n14 bin dori/qa/state/lanes dori/qa2/state/lanes)
+setup_files=("$run_marker" dd/settings.json dori/qa/config.json dori/qa2/config.json)
+# What the programs create later in places that a reused run could have replaced with a link.
+program_paths=(dd/qa/attachments dd/qa2/attachments n14/adapters n14/blobs n14/outbox n14/tls n14/push.json)
+
+# check_write RUN PATH prints where writing to PATH really ends up, and fails unless that is inside the run directory
+# RUN and in no real home. Every destination goes through here before anything is written.
+check_write() {
 	local path
 	refuse_real_home "$2"
 	path=$(resolve "$2") || exit 1
 	[[ $path == "$1"/* ]] || die "$2 leads to $path, outside RUN_TMP"
+	printf '%s\n' "$path"
+}
+
+# check_links RUN DIR... applies check_write to every link in the directories, and to those in the directories they
+# lead to: a harmless link to another place in the run can hide one that leaves it.
+check_links() {
+	local run=$1 dir link links target seen=$'\n'
+	shift
+	while (($#)); do
+		dir=$(check_write "$run" "$1") || exit 1
+		shift
+		[[ -d $dir && $seen != *$'\n'"$dir"$'\n'* ]] || continue
+		seen+=$dir$'\n'
+		links=$(find "$dir" -type l) || die "cannot search $dir"
+		while IFS= read -r link; do
+			[[ -n $link ]] || continue
+			target=$(check_write "$run" "$link") || exit 1
+			set -- "$@" "$target"
+		done <<<"$links"
+	done
 }
 
 # guard_run_dir RUN checks every place the harness writes to, without writing. RUN must be a resolved path.
 guard_run_dir() {
-	local run=$1 name path links paths state
+	local run=$1 path links paths state
 	local configs=("$run/dori/qa/config.json" "$run/dori/qa2/config.json")
+	local dirs=("$run/dd" "$run/n14" "$run/dori" "$run/bin")
 	refuse_real_home "$run"
 
-	links=$(find "$run" -maxdepth 1 -type l) || die "cannot search $run"
-	for name in dd n14 dori bin; do
-		[[ ! -d $run/$name || -L $run/$name ]] || links+=$'\n'$(find "$run/$name" -type l) || die "cannot search $run/$name"
+	for path in "${setup_dirs[@]}" "${setup_files[@]}" "${program_paths[@]}"; do
+		check_write "$run" "$run/$path" >/dev/null
 	done
+	links=$(find "$run" -maxdepth 1 -type l) || die "cannot search $run"
 	while IFS= read -r path; do
-		[[ -z $path ]] || refuse_outside "$run" "$path"
+		[[ -z $path ]] || check_write "$run" "$path" >/dev/null
 	done <<<"$links"
 
 	if [[ -e $run/dd/settings.json ]]; then
-		paths=$(jq -er '.profiles[] | .configPath, .workingDirectory' "$run/dd/settings.json") ||
-			die "cannot read the profiles in $run/dd/settings.json"
-		while IFS= read -r path; do refuse_outside "$run" "$path"; done <<<"$paths"
+		paths=$(jq -er '.profiles[].workingDirectory' "$run/dd/settings.json") || die "a profile has no workingDirectory"
+		while IFS= read -r path; do dirs+=("$path"); done <<<"$paths"
 		paths=$(jq -er '.profiles[].configPath' "$run/dd/settings.json") || die "a profile has no configPath"
-		while IFS= read -r path; do configs+=("$path"); done <<<"$paths"
+		while IFS= read -r path; do
+			check_write "$run" "$path" >/dev/null
+			configs+=("$path")
+		done <<<"$paths"
 	fi
 	for path in "${configs[@]}" "$run/dd/settings.json"; do
 		[[ -e $path ]] || continue
 		# A hard link has no target to resolve, but writing to it changes the other file too.
-		[[ $(stat -f %l "$path") == 1 ]] || die "$path is a hard link to another file"
+		[[ $(stat -L -f %l "$path") == 1 ]] || die "$path is a hard link to another file"
 	done
 	for path in "${configs[@]}"; do
 		[[ -e $path ]] || continue
 		state=$(jq -er .stateDir "$path") || die "cannot read stateDir in $path"
-		refuse_outside "$run" "$state"
+		check_write "$run" "$state/lanes" >/dev/null
+		dirs+=("$state")
 	done
+	check_links "$run" "${dirs[@]}"
 }
 
 require_env() {
