@@ -21,7 +21,7 @@ scripts/qa/down.sh --purge
 |---|---|
 | `source scripts/qa/env.sh` | Creates `RUN_TMP`, or reuses the exported one, builds the programs and exports the variables below |
 | `scripts/qa/up.sh` | Starts `name14-fakepush` and `name14d`, whichever is not running |
-| `scripts/qa/up.sh -- --dev-retention-offset 168h1m` | The same, with extra `name14d` flags |
+| `scripts/qa/up.sh -- --dev-retention-offset 721h` | The same, with extra `name14d` flags |
 | `scripts/qa/down.sh --daemon` | Stops only `name14d`, to restart it |
 | `scripts/qa/down.sh` | Stops everything this run started: servers, simulators, the emulator, the directory on `node1` |
 | `scripts/qa/down.sh --purge` | The same, then deletes `RUN_TMP` |
@@ -62,7 +62,7 @@ name14 devices revoke dev_1234
 "$DORI_DOCK_BIN" api messages --dori qa --thread "$thread"
 ```
 
-A pairing link works for 10 minutes and grants access, so keep it out of evidence files.
+A pairing link works for 5 minutes and grants access, so keep it out of evidence files.
 
 ## Play Dori
 
@@ -187,8 +187,8 @@ Save evidence as `.omo/evidence/remote-bridge/task-13-S<n>-*`, with a screenshot
       shows no funnel. If `node1` is unreachable, report a blocker, not a pass.
 - [ ] **S6 Persistence.** `sim.sh ios terminate pro` and `sim.sh android force-stop`, then launch both: no pairing
       screen, and the list loads. `down.sh --daemon` and `up.sh`: both phones reconnect by themselves.
-- [ ] **S7 Retention.** Pair one phone for 7 days and one until disconnected. `down.sh --daemon`, then
-      `up.sh -- --dev-retention-offset 168h1m`: the first gets `expired` and shows the pairing screen.
+- [ ] **S7 Retention.** Pair one phone for 30 days and one until disconnected. `down.sh --daemon`, then
+      `up.sh -- --dev-retention-offset 721h`: the first gets `expired` and shows the pairing screen.
       Repeat with `8760h`: the second still works.
 - [ ] **S8 Revoking.** `name14 devices revoke <android-id>`: Android shows the pairing screen within 5 seconds and its
       calls get 401, while iOS keeps working. Disconnect iOS from its own devices screen: `name14 devices` no longer lists it.
