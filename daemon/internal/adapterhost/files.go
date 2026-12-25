@@ -150,6 +150,16 @@ func (a *adapter) restore(ref threadRef, m object) error {
 	if err != nil {
 		return err
 	}
+	// MessageFiles is ordered by position. Negative positions are evidence
+	// indexes; they must never be appended to the segment list.
+	n := 0
+	for n < len(saved) && saved[n].Position < 0 {
+		n++
+	}
+	if err := a.restoreEvidence(messageRef{ref, id}, m, saved[:n]); err != nil {
+		return err
+	}
+	saved = saved[n:]
 	for i, raw := range parts {
 		var part filePart
 		if err := json.Unmarshal(raw, &part); err != nil {

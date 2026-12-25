@@ -119,10 +119,7 @@ func (m *Mapper) segment(ctx context.Context, space, message string, segment doc
 func (m *Mapper) evidence(ctx context.Context, space, message, evidence string) (Part, error) {
 	text := newText(evidence)
 	if path := evidencePath(evidence); path != "" {
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-			return m.file(ctx, fileKey{space, message, path}, text)
-		}
-		return text, nil
+		return m.file(ctx, fileKey{space, message, path}, text)
 	}
 	if isURL(evidence) {
 		return newURL(evidence), nil
@@ -138,6 +135,13 @@ func (m *Mapper) file(ctx context.Context, key fileKey, fallback Part) (Part, er
 	m.mu.Unlock()
 	if ok {
 		return newFile(blob), nil
+	}
+	// Evidence has no CLI exists bit. A moved file still has a valid
+	// previously imported blob; only check disk on an evidence cache miss.
+	if _, evidence := fallback.(textPart); evidence {
+		if info, err := os.Stat(key.path); err != nil || !info.Mode().IsRegular() {
+			return fallback, nil
+		}
 	}
 	blob, err := m.importFile(ctx, key.path)
 	var refused *stdio.Error
