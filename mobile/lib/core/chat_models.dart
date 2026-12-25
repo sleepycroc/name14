@@ -287,10 +287,17 @@ class ChatMessage {
 }
 
 class ChatThreadDetail {
-  const ChatThreadDetail({required this.thread, required this.messages});
+  const ChatThreadDetail({
+    required this.thread,
+    required this.messages,
+    this.olderCursor,
+  });
 
   final ChatThread thread;
   final List<ChatMessage> messages;
+
+  /// The `before` parameter for the page of older messages, or null at the start of the thread.
+  final String? olderCursor;
 
   factory ChatThreadDetail.fromJson(Map<String, dynamic> json) {
     final rawMessages = json['messages'] as List<dynamic>? ?? const <dynamic>[];
@@ -304,6 +311,7 @@ class ChatThreadDetail {
               ChatMessage.fromJson(Map<String, dynamic>.from(item as Map)),
         ),
       ),
+      olderCursor: json['hasMore'] == true ? json['before'] as String? : null,
     );
   }
 }
