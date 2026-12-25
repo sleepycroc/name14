@@ -1,17 +1,65 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:io';
 
-void main() {
-  runApp(const Name14App());
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'app.dart';
+import 'core/api_client.dart';
+import 'core/identity.dart';
+import 'core/settings_store.dart';
+
+const String _compileTimeInitialRoute = String.fromEnvironment(
+  'NAME14_INITIAL_ROUTE',
+);
+
+String? _resolveInitialRouteOverride(List<String> args) {
+  var isDebug = false;
+  assert(() {
+    isDebug = true;
+    return true;
+  }());
+  if (!isDebug) {
+    return null;
+  }
+  if (_compileTimeInitialRoute.isNotEmpty) {
+    return _compileTimeInitialRoute;
+  }
+  for (var i = 0; i < args.length; i++) {
+    final arg = args[i];
+    if (arg.startsWith('--initial-route=')) {
+      final value = arg.substring('--initial-route='.length).trim();
+      if (value.isNotEmpty) {
+        return value;
+      }
+    } else if (arg == '--initial-route' && i + 1 < args.length) {
+      final value = args[i + 1].trim();
+      if (value.isNotEmpty) {
+        return value;
+      }
+    }
+  }
+  final envRoute =
+      Platform.environment['NAME14_INITIAL_ROUTE'] ??
+      Platform.environment['SIMCTL_CHILD_NAME14_INITIAL_ROUTE'];
+  if (envRoute != null && envRoute.isNotEmpty) {
+    return envRoute;
+  }
+  return null;
 }
 
-class Name14App extends StatelessWidget {
-  const Name14App({super.key});
+Future<void> main(List<String> args) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final prefs = await SharedPreferences.getInstance();
+  final apiClient = BridgeApiClient(
+    secureStore: const FlutterKeyValueSecureStore(),
+    settingsStore: AppSettingsStore(prefs),
+  );
+  await apiClient.initialize();
 
-  @override
-  Widget build(BuildContext context) {
-    return const MaterialApp(
-      title: 'name14',
-      home: Scaffold(body: Center(child: Text('name14'))),
-    );
-  }
+  runApp(
+    Name14App(
+      apiClient: apiClient,
+      initialRouteOverride: _resolveInitialRouteOverride(args),
+    ),
+  );
 }
