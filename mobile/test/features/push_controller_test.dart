@@ -28,13 +28,17 @@ const _tap = <String, dynamic>{
     'thread': '4F0C2B9A',
     'seq': 42,
   },
+  'pairing': 'dev_test',
 };
+
+Map<String, dynamic> _tapFrom(String pairing) => {..._tap, 'pairing': pairing};
 
 class _Client extends FakeChatApiClient {
   _Client({required super.settingsStore, this.paired = true})
     : super(secureStore: InMemorySecureStore());
 
   bool paired;
+  String deviceId = 'dev_test';
   bool offline = false;
 
   @override
@@ -42,10 +46,26 @@ class _Client extends FakeChatApiClient {
       paired ? BridgeConnectionPhase.paired : BridgeConnectionPhase.unpaired;
 
   @override
-  PairingRecord? get pairing => paired ? super.pairing : null;
+  PairingRecord? get pairing => paired
+      ? PairingRecord(
+          deviceId: deviceId,
+          hosts: super.pairing!.hosts,
+          port: super.pairing!.port,
+          fingerprint: super.pairing!.fingerprint,
+          macName: super.pairing!.macName,
+          retention: super.pairing!.retention,
+        )
+      : null;
 
-  void completePairing() {
+  void completePairing({String as = 'dev_test'}) {
+    deviceId = as;
     paired = true;
+    notifyListeners();
+  }
+
+  Future<void> unpair() async {
+    paired = false;
+    await settingsStore.clearPushState(deviceId);
     notifyListeners();
   }
 
@@ -63,6 +83,8 @@ class _IosDriver implements IosPushPlatformDriver {
   late void Function(String token) onToken;
   late void Function(Object? payload) onTap;
   int permissionRequests = 0;
+  String? tokenOnRegister;
+  final List<String> calls = <String>[];
 
   @override
   Future<void> initialize({
@@ -75,26 +97,59 @@ class _IosDriver implements IosPushPlatformDriver {
 
   @override
   Future<void> requestPermission() async => permissionRequests += 1;
+
+  @override
+  Future<void> register(String pairing) async {
+    calls.add('register $pairing');
+    final token = tokenOnRegister;
+    if (token != null) onToken(token);
+  }
+
+  @override
+  Future<void> stop() async => calls.add('stop');
 }
 
 class _AndroidDriver implements AndroidPushPlatformDriver {
   final List<AndroidPushConfig> starts = <AndroidPushConfig>[];
+  final List<String> calls = <String>[];
+  Object? launchPayload;
+  bool fcmReachable = true;
+  late void Function(Object? payload) onTap;
 
   @override
   Future<void> initialize({
+    required String? Function() currentPairing,
     required void Function(Object? payload) onNotificationTap,
-  }) async {}
+  }) async {
+    onTap = onNotificationTap;
+    if (launchPayload != null) onNotificationTap(launchPayload);
+  }
+
+  @override
+  Future<void> cancelNotifications() async => calls.add('cancel');
+
+  @override
+  Future<bool> deleteToken() async {
+    if (!fcmReachable) throw Exception('SERVICE_NOT_AVAILABLE');
+    calls.add('deleteToken');
+    return true;
+  }
+
+  @override
+  Future<String?> getToken() async {
+    calls.add('getToken');
+    return 'fcm-token';
+  }
 
   @override
   Future<void> requestPermission() async {}
 
   @override
-  Future<String?> startFirebase({
+  Future<void> startFirebase({
     required AndroidPushConfig config,
     required void Function(String token) onTokenRefresh,
   }) async {
     starts.add(config);
-    return 'fcm-token';
   }
 
   @override
@@ -202,23 +257,19 @@ void main() {
     expect(controller.statusMessage, isNull);
   });
 
-  test(
-    'pairing asks for permission once and posts the waiting token',
-    () async {
-      final client = await _client(paired: false);
-      final ios = _IosDriver();
-      await _controller(client, ios: ios).initialize();
-      ios.onToken('aa');
-      await pumpEventQueue();
-      expect(ios.permissionRequests, 0);
-      expect(client.postedPushTokens, isEmpty);
+  test('pairing asks for permission once and posts the token', () async {
+    final client = await _client(paired: false);
+    final ios = _IosDriver()..tokenOnRegister = 'aa';
+    await _controller(client, ios: ios).initialize();
+    await pumpEventQueue();
+    expect(ios.permissionRequests, 0);
+    expect(client.postedPushTokens, isEmpty);
 
-      client.completePairing();
-      await pumpEventQueue();
-      expect(ios.permissionRequests, 1);
-      expect(client.postedPushTokens, [('apns', 'aa')]);
-    },
-  );
+    client.completePairing();
+    await pumpEventQueue();
+    expect(ios.permissionRequests, 1);
+    expect(client.postedPushTokens, [('apns', 'aa')]);
+  });
 
   testWidgets('a tap opens its thread once, at launch and while running', (
     tester,
@@ -248,4 +299,110 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(VoiceThreadSessionScreen), findsOneWidget);
   });
+
+  testWidgets('a tap on an ended pairing\'s notification does nothing after '
+      're-pairing', (tester) async {
+    final client = await _client();
+    final android = _AndroidDriver();
+    final controller = _controller(client, android: android);
+    await controller.initialize();
+    await tester.pumpWidget(
+      Name14App(apiClient: client, pushController: controller),
+    );
+    await tester.pumpAndSettle();
+
+    await client.unpair();
+    await tester.pumpAndSettle();
+    android.onTap(_tapFrom('dev_test'));
+    client.completePairing(as: 'dev_new');
+    await tester.pumpAndSettle();
+    android.onTap(_tapFrom('dev_test'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(VoiceThreadSessionScreen), findsNothing);
+    final methods = client.calls.map((call) => call.method);
+    expect(methods, isNot(contains('threads.get')));
+    expect(methods, isNot(contains('threads.markSeen')));
+
+    android.onTap(_tapFrom('dev_new'));
+    await tester.pumpAndSettle();
+    expect(find.byType(VoiceThreadSessionScreen), findsOneWidget);
+  });
+
+  for (final (pairing, opens) in [('dev_old', false), ('dev_test', true)]) {
+    testWidgets('launching from a notification of $pairing '
+        '${opens ? 'opens its thread' : 'opens nothing'}', (tester) async {
+      final client = await _client();
+      final controller = _controller(
+        client,
+        android: _AndroidDriver()..launchPayload = _tapFrom(pairing),
+      );
+      await controller.initialize();
+      await tester.pumpWidget(
+        Name14App(apiClient: client, pushController: controller),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byType(VoiceThreadSessionScreen),
+        opens ? findsOneWidget : findsNothing,
+      );
+      expect(
+        client.calls.any((call) => call.method == 'threads.markSeen'),
+        opens,
+      );
+    });
+  }
+
+  test('unpairing clears notifications, options and tokens', () async {
+    final client = await _client();
+    client.pushConfig = _firebaseOptions;
+    final android = _AndroidDriver();
+    await _controller(client, android: android).initialize();
+    android.calls.clear();
+
+    await client.unpair();
+    await pumpEventQueue();
+
+    expect(android.calls, ['cancel', 'deleteToken']);
+    final store = client.settingsStore;
+    expect(store.loadPersistedAndroidPushConfig(), isNull);
+    expect(
+      store.loadRegisteredPushToken(deviceId: 'dev_test', provider: 'fcm'),
+      isNull,
+    );
+    expect(store.hasStaleFcmToken, isFalse);
+  });
+
+  test('a token that could not be deleted while unpairing is deleted before '
+      'the next pairing gets one', () async {
+    final client = await _client();
+    client.pushConfig = _firebaseOptions;
+    final android = _AndroidDriver();
+    await _controller(client, android: android).initialize();
+    android
+      ..fcmReachable = false
+      ..calls.clear();
+    await client.unpair();
+    await pumpEventQueue();
+    expect(android.calls, ['cancel']);
+
+    android.fcmReachable = true;
+    client.completePairing(as: 'dev_new');
+    await pumpEventQueue();
+    expect(android.calls, ['cancel', 'deleteToken', 'getToken']);
+  });
+
+  test(
+    'iOS stops pushes on unpairing and registers again on pairing',
+    () async {
+      final client = await _client();
+      final ios = _IosDriver();
+      await _controller(client, ios: ios).initialize();
+      await client.unpair();
+      client.completePairing(as: 'dev_new');
+      await pumpEventQueue();
+      expect(ios.calls, ['register dev_test', 'stop', 'register dev_new']);
+    },
+  );
 }

@@ -10,6 +10,7 @@ class PushThreadRoute {
     required this.space,
     required this.threadId,
     this.seq,
+    this.pairing,
   });
 
   final String app;
@@ -17,21 +18,27 @@ class PushThreadRoute {
   final String threadId;
   final int? seq;
 
+  /// Device id of the pairing the notification was shown under. The phone adds
+  /// it; it is null when that pairing is unknown.
+  final String? pairing;
+
   @override
   bool operator ==(Object other) {
     return other is PushThreadRoute &&
         other.app == app &&
         other.space == space &&
         other.threadId == threadId &&
-        other.seq == seq;
+        other.seq == seq &&
+        other.pairing == pairing;
   }
 
   @override
-  int get hashCode => Object.hash(app, space, threadId, seq);
+  int get hashCode => Object.hash(app, space, threadId, seq, pairing);
 
   @override
   String toString() =>
-      'PushThreadRoute(app: $app, space: $space, threadId: $threadId, seq: $seq)';
+      'PushThreadRoute(app: $app, space: $space, threadId: $threadId, seq: $seq, '
+      'pairing: $pairing)';
 }
 
 /// Alert fields plus routing data parsed from an FCM data-only payload.
@@ -59,6 +66,9 @@ class FcmNotificationPayload {
 /// - APNs: `{"aps": {...}, "name14": {"app": "...", "space": "...", "thread": "...", "seq": 42}}`
 /// - FCM: `{"title": "...", "body": "...", "app": "...", "space": "...", "thread": "...", "seq": "42"}`
 ///
+/// Either shape may carry a `pairing` key next to these, see
+/// [PushThreadRoute.pairing].
+///
 /// Returns `null` when required routing fields (`space`, `thread`) are missing,
 /// empty, or malformed.
 PushThreadRoute? parsePushThreadRoute(Object? rawPayload) {
@@ -73,15 +83,16 @@ PushThreadRoute? parsePushThreadRoute(Object? rawPayload) {
     if (name14Map == null) {
       return null;
     }
-    return _extractRouteFromFields(name14Map);
+    return _extractRouteFromFields(name14Map, map['pairing']);
   }
 
-  return _extractRouteFromFields(map);
+  return _extractRouteFromFields(map, map['pairing']);
 }
 
 FcmNotificationPayload? parseFcmNotificationPayload(
-  Map<String, dynamic> rawData,
-) {
+  Map<String, dynamic> rawData, {
+  required String pairing,
+}) {
   final route = parsePushThreadRoute(rawData);
   if (route == null) {
     return null;
@@ -103,6 +114,7 @@ FcmNotificationPayload? parseFcmNotificationPayload(
     'space': route.space,
     'thread': route.threadId,
     if (route.seq != null) 'seq': route.seq.toString(),
+    'pairing': pairing,
   });
   return FcmNotificationPayload(
     title: title,
@@ -147,7 +159,10 @@ Map<String, dynamic>? _coerceDynamicMap(Object? raw) {
   return result;
 }
 
-PushThreadRoute? _extractRouteFromFields(Map<String, dynamic> fields) {
+PushThreadRoute? _extractRouteFromFields(
+  Map<String, dynamic> fields,
+  Object? pairing,
+) {
   final space = _nonEmptyString(fields['space']);
   final thread = _nonEmptyString(fields['thread']);
   if (space == null || thread == null) {
@@ -168,7 +183,13 @@ PushThreadRoute? _extractRouteFromFields(Map<String, dynamic> fields) {
     }
   }
 
-  return PushThreadRoute(app: app, space: space, threadId: thread, seq: seq);
+  return PushThreadRoute(
+    app: app,
+    space: space,
+    threadId: thread,
+    seq: seq,
+    pairing: _nonEmptyString(pairing),
+  );
 }
 
 String? _nonEmptyString(Object? value) {

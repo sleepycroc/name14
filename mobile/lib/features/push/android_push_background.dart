@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/identity.dart';
+import '../../core/pairing_state.dart';
 import '../../core/settings_store.dart';
 import 'push_config.dart';
 import 'push_payload.dart';
@@ -39,13 +43,20 @@ Future<void> ensureAndroidFirebaseInitialized(AndroidPushConfig config) async {
   }
 }
 
-/// Shows the notification for a data-only FCM message. The same message always
-/// gets the same notification id, so a repeated delivery replaces the first.
+/// Shows the notification for a data-only FCM message, tagged with the pairing
+/// [currentPairing] returns, or nothing when the phone is not paired. The same
+/// message always gets the same notification id, so a repeated delivery
+/// replaces the first.
 Future<void> showAndroidNotificationForData(
   FlutterLocalNotificationsPlugin plugin,
   Map<String, dynamic> data,
+  FutureOr<String?> Function() currentPairing,
 ) async {
-  final notification = parseFcmNotificationPayload(data);
+  final pairing = await currentPairing();
+  if (pairing == null) {
+    return;
+  }
+  final notification = parseFcmNotificationPayload(data, pairing: pairing);
   if (notification == null) {
     return;
   }
@@ -65,12 +76,32 @@ Future<void> showAndroidNotificationForData(
     ),
     payload: notification.serializedPayload,
   );
+  // Unpairing cancels what is on screen, which misses one still being shown.
+  if (await currentPairing() != pairing) {
+    await plugin.cancel(id: notification.notificationId);
+  }
+}
+
+/// The stored pairing's device id, or null when either store says it ended.
+Future<String?> _storedPairing() async {
+  final prefs = await SharedPreferences.getInstance();
+  // This isolate outlives a message, and the app writes from another one.
+  await prefs.reload();
+  const secureStore = FlutterKeyValueSecureStore();
+  if (AppSettingsStore(prefs).unpairedDeviceId != null ||
+      await secureStore.read(AppSettingsStore.unpairedKey) != null) {
+    return null;
+  }
+  return (await const PairingStore(secureStore).load())?.deviceId;
 }
 
 /// Runs in its own isolate when a message arrives while the app is not open.
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (await _storedPairing() == null) {
+    return;
+  }
   final prefs = await SharedPreferences.getInstance();
   final config = AndroidPushConfig.tryDecode(
     AppSettingsStore(prefs).loadPersistedAndroidPushConfig(),
@@ -81,5 +112,5 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 
   final plugin = FlutterLocalNotificationsPlugin();
   await initializeAndroidNotifications(plugin);
-  await showAndroidNotificationForData(plugin, message.data);
+  await showAndroidNotificationForData(plugin, message.data, _storedPairing);
 }

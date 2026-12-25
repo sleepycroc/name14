@@ -36,6 +36,7 @@ class AppSettingsStore {
   static const String lastEventSeqPrefix = 'name14.events.last_seq.';
   static const String selectedSpaceKey = 'name14.chat.selected_space';
   static const String androidPushConfigKey = 'name14.push.android_config';
+  static const String staleFcmTokenKey = 'name14.push.stale_fcm_token';
   static const String registeredPushTokenPrefix =
       'name14.push.registered_token.';
   static const unpairedKey = 'name14.unpaired';
@@ -119,7 +120,19 @@ class AppSettingsStore {
     );
   }
 
+  /// Whether FCM still has to be told to reject an ended pairing's token.
+  bool get hasStaleFcmToken => _prefs.getBool(staleFcmTokenKey) ?? false;
+
+  Future<void> clearStaleFcmToken() async {
+    await _prefs.remove(staleFcmTokenKey);
+  }
+
   Future<void> clearPushState(String deviceId) async {
+    // Deleting the token needs these options and the network, so what is left
+    // to do has to outlive them.
+    if (_prefs.containsKey(androidPushConfigKey)) {
+      await _prefs.setBool(staleFcmTokenKey, true);
+    }
     await _prefs.remove(androidPushConfigKey);
     if (deviceId.isNotEmpty) {
       await _prefs.remove('$registeredPushTokenPrefix$deviceId.apns');

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -15,6 +16,13 @@ abstract interface class IosPushPlatformDriver {
   });
 
   Future<void> requestPermission();
+
+  /// Asks for the push token. Taps carry [pairing] only when their notification
+  /// arrived after this was first called with it.
+  Future<void> register(String pairing);
+
+  /// Stops pushes and removes every notification and undelivered tap.
+  Future<void> stop();
 }
 
 /// Talks to `PushNotificationBridge` in AppDelegate.swift.
@@ -44,22 +52,37 @@ class MethodChannelIosPushPlatformDriver implements IosPushPlatformDriver {
   @override
   Future<void> requestPermission() =>
       _channel.invokeMethod<void>('requestPermission');
+
+  @override
+  Future<void> register(String pairing) =>
+      _channel.invokeMethod<void>('register', pairing);
+
+  @override
+  Future<void> stop() => _channel.invokeMethod<void>('stop');
 }
 
 abstract interface class AndroidPushPlatformDriver {
-  /// Starts showing messages that arrive while the app is open and delivering
-  /// taps, including the tap that launched the app.
+  /// Starts showing messages that arrive while the app is open and paired, and
+  /// delivering taps, including the tap that launched the app.
   Future<void> initialize({
+    required String? Function() currentPairing,
     required void Function(Object? payload) onNotificationTap,
   });
 
   Future<void> requestPermission();
 
-  /// Starts FCM with [config] and returns the current token.
-  Future<String?> startFirebase({
+  Future<void> cancelNotifications();
+
+  Future<void> startFirebase({
     required AndroidPushConfig config,
     required void Function(String token) onTokenRefresh,
   });
+
+  Future<String?> getToken();
+
+  /// Makes FCM reject the current token. Returns false when Firebase has not
+  /// been started, and throws when FCM cannot be reached.
+  Future<bool> deleteToken();
 
   Future<void> stopFirebase();
 }
@@ -71,6 +94,7 @@ class RealAndroidPushPlatformDriver implements AndroidPushPlatformDriver {
 
   @override
   Future<void> initialize({
+    required String? Function() currentPairing,
     required void Function(Object? payload) onNotificationTap,
   }) async {
     await initializeAndroidNotifications(
@@ -81,7 +105,11 @@ class RealAndroidPushPlatformDriver implements AndroidPushPlatformDriver {
     // asked for push-config, and one that nobody listens for is lost.
     FirebaseMessaging.onMessage.listen(
       (message) => unawaited(
-        showAndroidNotificationForData(_notifications, message.data),
+        showAndroidNotificationForData(
+          _notifications,
+          message.data,
+          currentPairing,
+        ),
       ),
     );
     final launch = await _notifications.getNotificationAppLaunchDetails();
@@ -100,7 +128,10 @@ class RealAndroidPushPlatformDriver implements AndroidPushPlatformDriver {
   }
 
   @override
-  Future<String?> startFirebase({
+  Future<void> cancelNotifications() => _notifications.cancelAll();
+
+  @override
+  Future<void> startFirebase({
     required AndroidPushConfig config,
     required void Function(String token) onTokenRefresh,
   }) async {
@@ -108,7 +139,18 @@ class RealAndroidPushPlatformDriver implements AndroidPushPlatformDriver {
     _tokenRefreshes ??= FirebaseMessaging.instance.onTokenRefresh.listen(
       onTokenRefresh,
     );
-    return FirebaseMessaging.instance.getToken();
+  }
+
+  @override
+  Future<String?> getToken() => FirebaseMessaging.instance.getToken();
+
+  @override
+  Future<bool> deleteToken() async {
+    if (Firebase.apps.isEmpty) {
+      return false;
+    }
+    await FirebaseMessaging.instance.deleteToken();
+    return true;
   }
 
   @override
