@@ -7,10 +7,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -78,7 +78,11 @@ func Listen(home string) (net.Listener, error) {
 	return l, nil
 }
 
-var integerID = regexp.MustCompile(`^-?[0-9]+$`)
+// The schema allows any integer-valued JSON number as an ID, including 1.0 and 1e2.
+func integerID(raw json.RawMessage) bool {
+	n, ok := new(big.Float).SetString(string(raw))
+	return ok && n.IsInt()
+}
 
 // Decode one object without waiting for the client to close the socket.
 // Keep the raw ID for an exact echo, and distinguish absent params from {}.
@@ -96,7 +100,7 @@ func readRequest(r io.Reader) (Request, bool) {
 	if jsonv2.Unmarshal(raw, &wire, jsonv2.RejectUnknownMembers(true)) != nil || wire.Version != "2.0" || wire.Params == nil {
 		return Request{}, false
 	}
-	if len(wire.ID) == 0 || (wire.ID[0] != '"' && !integerID.Match(wire.ID)) {
+	if len(wire.ID) == 0 || (wire.ID[0] != '"' && !integerID(wire.ID)) {
 		return Request{}, false
 	}
 	q := Request{Version: wire.Version, ID: wire.ID, Method: wire.Method}

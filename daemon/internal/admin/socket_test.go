@@ -149,6 +149,39 @@ func TestAdminSocketMatchesSchemas(t *testing.T) {
 			}
 		})
 	}
+	for _, id := range []string{`1`, `-3`, `1.0`, `1e2`, `"x"`} {
+		t.Run("valid id "+id, func(t *testing.T) {
+			c, err := net.DialTimeout("unix", "admin.sock", time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := c.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			if _, err := io.WriteString(c, `{"jsonrpc":"2.0","id":`+id+`,"method":"status","params":{}}`); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case wire := <-l.completed:
+				var reply struct {
+					ID    json.RawMessage
+					Error *struct{ Code int }
+				}
+				if err := json.Unmarshal(wire.response.Bytes(), &reply); err != nil {
+					t.Fatal(err)
+				}
+				if string(reply.ID) != id || reply.Error != nil {
+					t.Errorf("id %s: reply id=%s error=%v", id, reply.ID, reply.Error)
+				}
+				request(t, &wire.request)
+				response(t, &wire.response)
+			case <-time.After(6 * time.Second):
+				t.Fatal("admin reply timed out")
+			}
+		})
+	}
 	for _, q := range []admin.Request{
 		{Method: "status"},
 		{Method: "pair"},
