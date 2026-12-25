@@ -21,10 +21,13 @@ abstract interface class ComposerFilePicker {
 }
 
 class PlatformComposerFilePicker implements ComposerFilePicker {
-  PlatformComposerFilePicker([ImagePicker? imagePicker])
-    : _imagePicker = imagePicker ?? ImagePicker();
+  PlatformComposerFilePicker({
+    ImagePicker? imagePicker,
+    this._now = DateTime.now,
+  }) : _imagePicker = imagePicker ?? ImagePicker();
 
   final ImagePicker _imagePicker;
+  final DateTime Function() _now;
 
   static String inferMimeType(String filename, {String? hint}) {
     if (hint != null && hint.trim().isNotEmpty) {
@@ -51,14 +54,35 @@ class PlatformComposerFilePicker implements ComposerFilePicker {
     };
   }
 
+  /// Names the platform made up: Android's photo picker gives a numeric ID, and
+  /// image_picker uses its own name when it knows no other, as always on iOS.
+  static final RegExp _generatedPhotoName = RegExp(
+    r'^(\d+|image_picker(_.*)?)?(\.[^.]*)?$',
+  );
+
+  static String _photoName(DateTime pickedAt, int number, String extension) {
+    String pad(int value) => value.toString().padLeft(2, '0');
+    final date = '${pickedAt.year}${pad(pickedAt.month)}${pad(pickedAt.day)}';
+    final time =
+        '${pad(pickedAt.hour)}${pad(pickedAt.minute)}${pad(pickedAt.second)}';
+    final suffix = number == 1 ? '' : '_$number';
+    return '사진_${date}_$time$suffix$extension';
+  }
+
   @override
   Future<List<PickedLocalFile>> pickPhotos() async {
     final picked = await _imagePicker.pickMultiImage();
     if (picked.isEmpty) return const <PickedLocalFile>[];
+    final pickedAt = _now();
+    var named = 0;
     final results = <PickedLocalFile>[];
     for (final xfile in picked) {
       final bytes = await xfile.readAsBytes();
-      final name = xfile.name.trim().isEmpty ? 'photo.jpg' : xfile.name.trim();
+      var name = xfile.name.trim();
+      final generated = _generatedPhotoName.firstMatch(name);
+      if (generated != null) {
+        name = _photoName(pickedAt, ++named, generated.group(3) ?? '.jpg');
+      }
       results.add(
         PickedLocalFile(
           name: name,
