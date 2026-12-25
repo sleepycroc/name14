@@ -10,54 +10,40 @@
           "type": "object",
           "properties": {
             "title": {
-              "type": "string",
-              "minLength": 1
-            },
-            "body": {
-              "type": "string"
+              "const": "Dori 작업 완료"
             }
           },
           "required": [
-            "title",
-            "body"
+            "title"
           ],
           "additionalProperties": false
         },
         "sound": {
           "const": "default"
+        },
+        "mutable-content": {
+          "const": 1
         }
       },
       "required": [
         "alert",
-        "sound"
+        "sound",
+        "mutable-content"
       ],
       "additionalProperties": false
     },
     "name14": {
       "type": "object",
       "properties": {
-        "app": {
-          "type": "string",
-          "minLength": 1
+        "pairing": {
+          "$ref": "common.schema.json#/$defs/opaqueId"
         },
-        "space": {
-          "type": "string",
-          "minLength": 1
-        },
-        "thread": {
-          "type": "string",
-          "minLength": 1
-        },
-        "seq": {
-          "type": "integer",
-          "minimum": 1
+        "sealed": {
+          "$ref": "common.schema.json#/$defs/sealedPush"
         }
       },
       "required": [
-        "app",
-        "space",
-        "thread",
-        "seq"
+        "pairing"
       ],
       "additionalProperties": false
     }

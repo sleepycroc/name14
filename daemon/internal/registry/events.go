@@ -24,14 +24,11 @@ func Control(kind string, seq int64) Event {
 
 func (r *Registry) Publish(ctx context.Context, e Event) (int64, error) {
 	var seq int64
-	err := r.Transaction(ctx, func(tx *sql.Tx) error {
+	err := r.Commit(ctx, func(tx *sql.Tx) error {
 		var err error
 		seq, err = insertEvent(tx, e, r.clock.Now())
 		return err
 	})
-	if err == nil {
-		r.signal()
-	}
 	return seq, err
 }
 

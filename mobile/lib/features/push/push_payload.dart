@@ -1,6 +1,9 @@
 import 'dart:convert';
 
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
+
+import '../../core/pairing_state.dart';
 
 /// Destination route opened when a user taps a push notification.
 @immutable
@@ -18,9 +21,18 @@ class PushThreadRoute {
   final String threadId;
   final int? seq;
 
-  /// Device id of the pairing the notification was shown under. The phone adds
-  /// it; it is null when that pairing is unknown.
+  /// The pairing the Mac sent the push to, or null when the push names none.
+  /// It must equal [PairingRecord.pairingId], or the push is not for this phone.
   final String? pairing;
+
+  /// Text that [parsePushThreadRoute] reads back.
+  String encode() => jsonEncode(<String, dynamic>{
+    'app': app,
+    'space': space,
+    'thread': threadId,
+    if (seq != null) 'seq': seq,
+    if (pairing != null) 'pairing': pairing,
+  });
 
   @override
   bool operator ==(Object other) {
@@ -41,88 +53,83 @@ class PushThreadRoute {
       'pairing: $pairing)';
 }
 
-/// Alert fields plus routing data parsed from an FCM data-only payload.
+/// What Android shows for a push. [route] is null for a phone that paired
+/// without a push key: it gets the generic alert, which opens no thread.
 @immutable
-class FcmNotificationPayload {
-  const FcmNotificationPayload({
-    required this.title,
-    required this.body,
-    required this.route,
-    required this.notificationId,
-    required this.serializedPayload,
-  });
+class PushAlert {
+  const PushAlert({required this.title, this.body, this.route});
 
   final String title;
-  final String body;
-  final PushThreadRoute route;
-  final int notificationId;
-  final String serializedPayload;
+  final String? body;
+  final PushThreadRoute? route;
 }
 
-/// Pure function mapping either an APNs payload map, an FCM data map, or a
-/// JSON-encoded string of either shape into a [PushThreadRoute].
-///
-/// Supported shapes:
-/// - APNs: `{"aps": {...}, "name14": {"app": "...", "space": "...", "thread": "...", "seq": 42}}`
-/// - FCM: `{"title": "...", "body": "...", "app": "...", "space": "...", "thread": "...", "seq": "42"}`
-///
-/// Either shape may carry a `pairing` key next to these, see
-/// [PushThreadRoute.pairing].
+/// Reads the route of a tapped notification: the map the iOS app sends, or the
+/// JSON text the Android app stored with it. Both hold decrypted content only.
 ///
 /// Returns `null` when required routing fields (`space`, `thread`) are missing,
 /// empty, or malformed.
 PushThreadRoute? parsePushThreadRoute(Object? rawPayload) {
   final map = _coerceStringKeyedMap(rawPayload);
-  if (map == null) {
-    return null;
-  }
-
-  final nested = map['name14'];
-  if (map.containsKey('name14')) {
-    final name14Map = _coerceDynamicMap(nested);
-    if (name14Map == null) {
-      return null;
-    }
-    return _extractRouteFromFields(name14Map, map['pairing']);
-  }
-
-  return _extractRouteFromFields(map, map['pairing']);
+  return map == null ? null : _extractRouteFromFields(map);
 }
 
-FcmNotificationPayload? parseFcmNotificationPayload(
-  Map<String, dynamic> rawData, {
-  required String pairing,
-}) {
-  final route = parsePushThreadRoute(rawData);
+/// Returns null for a push that is not for [pairing] or cannot be decrypted
+/// with its key. Such a push must not be shown.
+Future<PushAlert?> openFcmPush(
+  Map<String, dynamic> data,
+  PairingRecord pairing,
+) async {
+  final pairingId = pairing.pairingId;
+  final title = _nonEmptyString(data['title']);
+  if (pairingId == null || title == null || data['pairing'] != pairingId) {
+    return null;
+  }
+  final sealed = data['sealed'];
+  final key = pairing.pushKey;
+  if (sealed == null && key == null) {
+    return PushAlert(title: title);
+  }
+  if (sealed is! String || key == null) {
+    return null;
+  }
+  final content = await _unseal(sealed, key: key, pairingId: pairingId);
+  final route = _extractRouteFromFields({...?content, 'pairing': pairingId});
   if (route == null) {
     return null;
   }
-  final titleRaw = rawData['title'];
-  final bodyRaw = rawData['body'];
-  if (titleRaw is! String || titleRaw.trim().isEmpty) {
-    return null;
-  }
-  if (bodyRaw != null && bodyRaw is! String) {
-    return null;
-  }
-  final title = titleRaw.trim();
-  final body = (bodyRaw as String?) ?? '';
-  final idSeed = route.seq ?? Object.hash(route.space, route.threadId);
-  final notificationId = idSeed.abs() & 0x7fffffff;
-  final serialized = jsonEncode(<String, dynamic>{
-    'app': route.app,
-    'space': route.space,
-    'thread': route.threadId,
-    if (route.seq != null) 'seq': route.seq.toString(),
-    'pairing': pairing,
-  });
-  return FcmNotificationPayload(
+  return PushAlert(
     title: title,
-    body: body,
+    body: _nonEmptyString(content?['title']),
     route: route,
-    notificationId: notificationId,
-    serializedPayload: serialized,
   );
+}
+
+Future<Map<String, dynamic>?> _unseal(
+  String sealed, {
+  required String key,
+  required String pairingId,
+}) async {
+  final cipher = AesGcm.with256bits();
+  final macLength = cipher.macAlgorithm.macLength;
+  try {
+    final bytes = base64Decode(sealed);
+    if (bytes.length < cipher.nonceLength + macLength) return null;
+    final plaintext = await cipher.decrypt(
+      SecretBox.fromConcatenation(
+        bytes,
+        nonceLength: cipher.nonceLength,
+        macLength: macLength,
+      ),
+      secretKey: SecretKey(base64Decode(key)),
+      aad: utf8.encode(pairingId),
+    );
+    return _coerceDynamicMap(jsonDecode(utf8.decode(plaintext)));
+  } on SecretBoxAuthenticationError {
+    return null;
+  } on FormatException {
+    return null;
+  }
 }
 
 Map<String, dynamic>? _coerceStringKeyedMap(Object? raw) {
@@ -159,10 +166,7 @@ Map<String, dynamic>? _coerceDynamicMap(Object? raw) {
   return result;
 }
 
-PushThreadRoute? _extractRouteFromFields(
-  Map<String, dynamic> fields,
-  Object? pairing,
-) {
+PushThreadRoute? _extractRouteFromFields(Map<String, dynamic> fields) {
   final space = _nonEmptyString(fields['space']);
   final thread = _nonEmptyString(fields['thread']);
   if (space == null || thread == null) {
@@ -188,7 +192,7 @@ PushThreadRoute? _extractRouteFromFields(
     space: space,
     threadId: thread,
     seq: seq,
-    pairing: _nonEmptyString(pairing),
+    pairing: _nonEmptyString(fields['pairing']),
   );
 }
 

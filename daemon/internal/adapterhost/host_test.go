@@ -198,7 +198,7 @@ func TestReadyAndLiveFinishShareDurableWatermark(t *testing.T) {
 		t.Fatalf("got %d alerts", len(f.alerts))
 	}
 	n := <-f.alerts
-	if n.Body != strings.Repeat("끝", 120) || n.Title != "Dori 작업 완료" || n.Thread != "T" || n.Seq != 2 {
+	if n.Title != strings.Repeat("끝", 120) || n.Thread != "T" || n.Seq != 2 {
 		t.Fatal(n)
 	}
 	f.mark("crash", 502)

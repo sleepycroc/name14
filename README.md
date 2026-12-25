@@ -152,6 +152,9 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@17 flutter build apk --debug
 flutter build ios --simulator --debug --no-codesign
 ```
 
+The last command only checks that the app builds. To run it in the simulator, leave out `--no-codesign`:
+without signing the app has no app group, cannot store the push key and does not register for notifications.
+
 Regenerate the session signature test vector (in `daemon/`):
 
 ```sh

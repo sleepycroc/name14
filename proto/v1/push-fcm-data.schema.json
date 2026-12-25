@@ -4,11 +4,16 @@
   "type": "object",
   "properties": {
     "title": {
-      "type": "string",
-      "minLength": 1
+      "const": "Dori 작업 완료"
+    },
+    "pairing": {
+      "$ref": "common.schema.json#/$defs/opaqueId"
+    },
+    "sealed": {
+      "$ref": "common.schema.json#/$defs/sealedPush"
     },
     "body": {
-      "type": "string"
+      "const": ""
     },
     "app": {
       "type": "string",
@@ -29,11 +34,35 @@
   },
   "required": [
     "title",
-    "body",
-    "app",
-    "space",
-    "thread",
-    "seq"
+    "pairing"
+  ],
+  "oneOf": [
+    {
+      "title": "For a phone that paired with a push key",
+      "properties": {
+        "body": false,
+        "app": false,
+        "space": false,
+        "thread": false,
+        "seq": false
+      },
+      "required": [
+        "sealed"
+      ]
+    },
+    {
+      "title": "For a phone that paired without one",
+      "properties": {
+        "sealed": false
+      },
+      "required": [
+        "body",
+        "app",
+        "space",
+        "thread",
+        "seq"
+      ]
+    }
   ],
   "additionalProperties": false
 }

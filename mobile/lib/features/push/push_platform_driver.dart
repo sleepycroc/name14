@@ -5,6 +5,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import '../../core/pairing_state.dart';
 import 'android_push_background.dart';
 import 'push_config.dart';
 
@@ -17,9 +18,10 @@ abstract interface class IosPushPlatformDriver {
 
   Future<void> requestPermission();
 
-  /// Asks for the push token. Taps carry [pairing] only when their notification
-  /// arrived after this was first called with it.
-  Future<void> register(String pairing);
+  /// Asks for the push token. From now on, only pushes that carry [pairing] and
+  /// can be decrypted with [key] are shown, and only their taps are delivered,
+  /// with the decrypted route. Throws when the phone cannot store the key.
+  Future<void> register({required String pairing, required String? key});
 
   /// Stops pushes and removes every notification and undelivered tap.
   Future<void> stop();
@@ -54,18 +56,19 @@ class MethodChannelIosPushPlatformDriver implements IosPushPlatformDriver {
       _channel.invokeMethod<void>('requestPermission');
 
   @override
-  Future<void> register(String pairing) =>
-      _channel.invokeMethod<void>('register', pairing);
+  Future<void> register({required String pairing, required String? key}) =>
+      _channel.invokeMethod<void>('register', {'pairing': pairing, 'key': key});
 
   @override
   Future<void> stop() => _channel.invokeMethod<void>('stop');
 }
 
 abstract interface class AndroidPushPlatformDriver {
-  /// Starts showing messages that arrive while the app is open and paired, and
-  /// delivering taps, including the tap that launched the app.
+  /// Starts showing messages that arrive while the app is open and are for the
+  /// current pairing, and delivering taps, including the tap that launched
+  /// the app.
   Future<void> initialize({
-    required String? Function() currentPairing,
+    required PairingRecord? Function() currentPairing,
     required void Function(Object? payload) onNotificationTap,
   });
 
@@ -94,7 +97,7 @@ class RealAndroidPushPlatformDriver implements AndroidPushPlatformDriver {
 
   @override
   Future<void> initialize({
-    required String? Function() currentPairing,
+    required PairingRecord? Function() currentPairing,
     required void Function(Object? payload) onNotificationTap,
   }) async {
     await initializeAndroidNotifications(
@@ -105,11 +108,7 @@ class RealAndroidPushPlatformDriver implements AndroidPushPlatformDriver {
     // asked for push-config, and one that nobody listens for is lost.
     FirebaseMessaging.onMessage.listen(
       (message) => unawaited(
-        showAndroidNotificationForData(
-          _notifications,
-          message.data,
-          currentPairing,
-        ),
+        showAndroidNotification(_notifications, message, currentPairing),
       ),
     );
     final launch = await _notifications.getNotificationAppLaunchDetails();

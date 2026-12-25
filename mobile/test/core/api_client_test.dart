@@ -11,10 +11,12 @@ import 'package:name14/core/events.dart';
 import 'package:name14/core/identity.dart';
 import 'package:name14/core/pairing_link.dart';
 import 'package:name14/core/pairing_state.dart';
+import 'package:name14/core/pending_revokes.dart';
 import 'package:name14/core/settings_store.dart';
 import 'package:name14/features/composer/pending_send.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/fake_timers.dart';
 import '../helpers/faulty_storage.dart';
 import '../helpers/test_tls_server.dart';
 
@@ -32,6 +34,8 @@ class _FakeBridgeDaemon {
   final HttpServer server;
 
   String authOutcome = 'active';
+  bool unreachable = false;
+  int droppedRequests = 0;
   bool rejectPair = false;
   int sessionCalls = 0;
   int devicesCalls = 0;
@@ -47,6 +51,11 @@ class _FakeBridgeDaemon {
   final Map<String, List<int>> blobs = <String, List<int>>{};
   final List<WebSocket> activeSockets = <WebSocket>[];
   final List<int> seenEventSinceValues = <int>[];
+  final _accepted = StreamController<WebSocket>.broadcast();
+
+  /// The next events socket that connects. Ask before causing the connection.
+  Future<WebSocket> get nextSocket =>
+      _accepted.stream.first.timeout(const Duration(seconds: 5));
 
   int get port => server.port;
 
@@ -67,12 +76,18 @@ class _FakeBridgeDaemon {
       await ws.close();
     }
     activeSockets.clear();
+    await _accepted.close();
     await server.close(force: true);
     await cert.dispose();
   }
 
   Future<void> _handleRequest(HttpRequest req) async {
     final path = req.uri.path;
+    if (unreachable) {
+      droppedRequests += 1;
+      (await req.response.detachSocket(writeHeaders: false)).destroy();
+      return;
+    }
 
     if (req.method == 'POST' && path == '/v1/pair') {
       final raw = await utf8.decoder.bind(req).join();
@@ -84,6 +99,7 @@ class _FakeBridgeDaemon {
       _writeJson(req, 200, <String, dynamic>{
         'deviceId': 'dev_test_01',
         'macName': '테스트 MacBook',
+        'pairing': 'pair_test_01',
       });
       return;
     }
@@ -117,6 +133,7 @@ class _FakeBridgeDaemon {
       seenEventSinceValues.add(since);
       final ws = await WebSocketTransformer.upgrade(req);
       activeSockets.add(ws);
+      _accepted.add(ws);
       ws.done.whenComplete(() => activeSockets.remove(ws));
       return;
     }
@@ -266,6 +283,7 @@ void main() {
     bool rejectMarkers = false,
     List<Duration>? backoff,
     Stream<List<ConnectivityResult>> connectivity = const Stream.empty(),
+    FakeTimers? timers,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     return BridgeApiClient(
@@ -275,6 +293,7 @@ void main() {
           : AppSettingsStore(prefs),
       cacheCleaner: DirectoryCacheCleaner(cacheTempDir),
       connectivityStream: connectivity,
+      startTimer: timers?.start,
       eventsBackoffSchedule:
           backoff ?? const <Duration>[Duration(milliseconds: 40)],
     );
@@ -283,17 +302,23 @@ void main() {
   Future<BridgeApiClient> register(
     KeyValueSecureStore store, {
     bool rejectMarkers = false,
+    _FakeBridgeDaemon? mac,
+    Stream<List<ConnectivityResult>> connectivity = const Stream.empty(),
+    FakeTimers? timers,
   }) async {
+    final target = mac ?? daemon;
     final client = await createClient(
       secureStore: store,
       rejectMarkers: rejectMarkers,
+      connectivity: connectivity,
+      timers: timers,
     );
     addTearDown(client.dispose);
     await client.pair(
       PairSubmission(
         link: PairingLink.parse(
-          'name14://pair?v=1&h=127.0.0.1&p=${daemon.port}'
-          '&fp=${daemon.cert.fingerprintHex}&c=$validCode&n=Mac',
+          'name14://pair?v=1&h=127.0.0.1&p=${target.port}'
+          '&fp=${target.cert.fingerprintHex}&c=$validCode&n=Mac',
         ),
         deviceName: 'Phone',
         platform: 'ios',
@@ -548,22 +573,222 @@ void main() {
     );
   }
 
+  /// Waits for the revoke attempts that the last trigger started.
+  Future<void> settled(BridgeApiClient client) =>
+      client.revokesSettled.timeout(const Duration(seconds: 5));
+
+  group('a registration erased while its Mac was unreachable', () {
+    late StreamController<List<ConnectivityResult>> connectivity;
+    late InMemorySecureStore store;
+    late BridgeApiClient client;
+    late FakeTimers timers;
+
+    setUp(() async {
+      timers = FakeTimers();
+      connectivity = StreamController.broadcast(sync: true);
+      addTearDown(connectivity.close);
+      store = InMemorySecureStore();
+      client = await register(
+        store,
+        connectivity: connectivity.stream,
+        timers: timers,
+      );
+      daemon.unreachable = true;
+      await client.eraseLocally();
+      await settled(client);
+      expect(daemon.droppedRequests, 1);
+    });
+
+    bool isQueued() => store.snapshot.containsKey(PendingRevokeStore.storageKey);
+
+    test('keeps only what the revocation needs', () {
+      expect(client.phase, BridgeConnectionPhase.unpaired);
+      expect(client.unpairedNotice, isNull);
+      expect(store.snapshot.keys, {
+        AppSettingsStore.unpairedKey,
+        PendingRevokeStore.storageKey,
+      });
+    });
+
+    test('is revoked once its Mac answers again, with no other event', () async {
+      var tries = daemon.droppedRequests;
+      for (final delay in const [
+        Duration(seconds: 30),
+        Duration(minutes: 1),
+        Duration(minutes: 2),
+        Duration(minutes: 5),
+        Duration(minutes: 5),
+      ]) {
+        expect(timers.remaining, [delay]);
+        timers.elapse(delay);
+        await settled(client);
+        expect(daemon.droppedRequests, tries += 1);
+      }
+
+      daemon.unreachable = false;
+      timers.elapse(const Duration(minutes: 5) - const Duration(seconds: 1));
+      expect(timers.remaining, [const Duration(seconds: 1)]);
+      timers.elapse(const Duration(seconds: 1));
+      await settled(client);
+      expect(isQueued(), isFalse);
+      expect(daemon.deleteSelfCalls, 1);
+      expect(store.snapshot, onlyRevocationMarker);
+      expect(timers.remaining, isEmpty);
+      expect(connectivity.hasListener, isFalse);
+    });
+
+    test('is revoked by the timer while another Mac is paired', () async {
+      final other = await _FakeBridgeDaemon.start();
+      addTearDown(other.close);
+      final pairedTimers = FakeTimers();
+      final paired = await register(store, mac: other, timers: pairedTimers);
+      await settled(paired);
+      expect(isQueued(), isTrue);
+      expect(pairedTimers.remaining, [const Duration(seconds: 30)]);
+
+      daemon.unreachable = false;
+      pairedTimers.elapse(const Duration(seconds: 30));
+      await settled(paired);
+      expect(isQueued(), isFalse);
+      expect((daemon.deleteSelfCalls, other.deleteSelfCalls), (1, 0));
+      expect(paired.phase, BridgeConnectionPhase.paired);
+      await paired.listDevices();
+    });
+
+    test('is not retried in the background, and starts over on resume', () async {
+      timers.elapse(const Duration(seconds: 30));
+      await settled(client);
+      expect(timers.remaining, [const Duration(minutes: 1)]);
+      client.onAppPaused();
+      expect(timers.remaining, isEmpty);
+      connectivity.add([ConnectivityResult.wifi]);
+      await settled(client);
+      expect(daemon.droppedRequests, 3);
+      expect(timers.remaining, isEmpty);
+
+      client.onAppResumed();
+      await settled(client);
+      expect(daemon.droppedRequests, 4);
+      expect(timers.remaining, [const Duration(seconds: 30)]);
+    });
+
+    test('is revoked when the network returns, after failed tries', () async {
+      connectivity.add([ConnectivityResult.wifi]);
+      await settled(client);
+      expect(daemon.droppedRequests, 2);
+      expect(isQueued(), isTrue);
+
+      daemon.unreachable = false;
+      connectivity.add([ConnectivityResult.wifi]);
+      await settled(client);
+      expect(isQueued(), isFalse);
+      expect(daemon.deleteSelfCalls, 1);
+      expect(store.snapshot, onlyRevocationMarker);
+    });
+
+    test('is revoked when the app resumes', () async {
+      daemon.unreachable = false;
+      client.onAppResumed();
+      await settled(client);
+      expect(isQueued(), isFalse);
+      expect(daemon.deleteSelfCalls, 1);
+    });
+
+    test('is revoked at the next app start', () async {
+      daemon.unreachable = false;
+      final restarted = await createClient(secureStore: store);
+      addTearDown(restarted.dispose);
+      await restarted.initialize(connectEvents: false);
+      await settled(restarted);
+      expect(isQueued(), isFalse);
+      expect(daemon.deleteSelfCalls, 1);
+    });
+
+    for (final outcome in ['revoked', 'expired']) {
+      test('is forgotten when the Mac answers $outcome', () async {
+        daemon
+          ..unreachable = false
+          ..authOutcome = outcome;
+        client.onAppResumed();
+        await settled(client);
+        expect(isQueued(), isFalse);
+        expect(daemon.deleteSelfCalls, 0);
+      });
+    }
+
+    test('stays queued while the Mac does not confirm it', () async {
+      daemon
+        ..unreachable = false
+        ..deleteStatus = 502;
+      client.onAppResumed();
+      await settled(client);
+      expect(daemon.deleteSelfCalls, 1);
+      expect(isQueued(), isTrue);
+      daemon.authOutcome = 'unauthorized';
+      client.onAppResumed();
+      await settled(client);
+      expect(daemon.sessionCalls, 2);
+      expect(isQueued(), isTrue);
+
+      daemon
+        ..authOutcome = 'active'
+        ..deleteStatus = 204;
+      client.onAppResumed();
+      await settled(client);
+      expect(isQueued(), isFalse);
+    });
+
+    test('is revoked after pairing with another Mac, which stays paired', () async {
+      final other = await _FakeBridgeDaemon.start();
+      addTearDown(other.close);
+      final paired = await register(store, mac: other);
+      expect(
+        other.lastPairBody?['pushKey'],
+        isNot(daemon.lastPairBody?['pushKey']),
+      );
+      await settled(paired);
+      expect(daemon.droppedRequests, greaterThan(1));
+      expect(isQueued(), isTrue);
+
+      daemon.unreachable = false;
+      paired.onAppResumed();
+      await settled(paired);
+      expect(isQueued(), isFalse);
+      expect(daemon.deleteSelfCalls, 1);
+      expect(other.deleteSelfCalls, 0);
+      expect(paired.phase, BridgeConnectionPhase.paired);
+      await paired.listDevices();
+    });
+  });
+
+  test('a local erase that cannot be queued still erases and says so', () async {
+    final storage = FaultyStorage();
+    final client = await register(FlutterKeyValueSecureStore(storage));
+    storage.inaccessible = PendingRevokeStore.storageKey;
+    await client.eraseLocally();
+    expect(client.phase, BridgeConnectionPhase.unpaired);
+    expect(storage.values, onlyRevocationMarker);
+    expect(client.unpairedNotice, contains('직접 지워'));
+  });
+
   const frame =
       '{"type":"resync","seq":20,"app":null,"space":null,"payload":{}}';
   test('failed resync retries without advancing the cursor', () async {
     final store = InMemorySecureStore();
     await register(store);
     final client = await createClient(secureStore: store);
-    await client.initialize();
-    await _waitFor(() => daemon.activeSockets.isNotEmpty);
     addTearDown(client.dispose);
+    final connected = daemon.nextSocket;
+    await client.initialize();
+    final socket = await connected;
     daemon.failRefresh = true;
-    daemon.activeSockets.last.add(frame);
-    daemon.activeSockets.last.add(
+    final reconnected = daemon.nextSocket;
+    socket.add(frame);
+    socket.add(
       '{"type":"thread.changed","seq":21,"app":"chat","space":"work","payload":{}}',
     );
-    await _waitFor(() => daemon.seenEventSinceValues.length == 2);
-    expect(daemon.seenEventSinceValues.last, 0);
+    await reconnected;
+    expect(daemon.seenEventSinceValues, [0, 0]);
     expect(client.settingsStore.loadLastEventSeq('dev_test_01'), 0);
   });
 
@@ -571,27 +796,30 @@ void main() {
     final store = InMemorySecureStore();
     await register(store);
     final client = await createClient(secureStore: store);
+    final connected = daemon.nextSocket;
     await client.initialize();
-    await _waitFor(() => daemon.activeSockets.isNotEmpty);
+    final socket = await connected;
     final applied = client.events.first;
     final refreshed = client.deviceUpdates.first;
-    daemon.activeSockets.last.add(frame);
+    socket.add(frame);
     expect((await applied.timeout(const Duration(seconds: 5))).seq, 20);
     expect(
       (await refreshed.timeout(const Duration(seconds: 5))).single.current,
       isTrue,
     );
-    await daemon.activeSockets.last.close(1001);
-    await _waitFor(() => daemon.seenEventSinceValues.length == 2);
+    final reconnected = daemon.nextSocket;
+    await socket.close(1001);
+    await reconnected;
     final resumed = daemon.seenEventSinceValues.last;
     client.dispose();
     expect(resumed, 20);
     await (await SharedPreferences.getInstance()).reload();
     final restarted = await createClient(secureStore: store);
     addTearDown(restarted.dispose);
+    final connectedAgain = daemon.nextSocket;
     await restarted.initialize();
-    await _waitFor(() => daemon.seenEventSinceValues.length == 3);
-    expect(daemon.seenEventSinceValues.last, 20);
+    await connectedAgain;
+    expect(daemon.seenEventSinceValues, [0, 20, 20]);
   });
 
   test('fails over across hosts, renews sessions, calls apps, and uploads/downloads blobs', () async {
@@ -621,6 +849,9 @@ void main() {
 
     expect(client.phase, BridgeConnectionPhase.paired);
     expect(record.deviceId, 'dev_test_01');
+    expect(record.pairingId, 'pair_test_01');
+    expect(base64Decode(record.pushKey!), hasLength(32));
+    expect(daemon.lastPairBody?['pushKey'], record.pushKey);
     expect(record.macName, '테스트 MacBook');
     expect(daemon.lastPairBody?['retention'], <String, dynamic>{
       'kind': 'idle',
@@ -695,6 +926,8 @@ void main() {
 
     expect(client2.phase, BridgeConnectionPhase.paired);
     expect(client2.pairing?.deviceId, 'dev_test_01');
+    expect(client2.pairing?.pairingId, 'pair_test_01');
+    expect(client2.pairing?.pushKey, daemon.lastPairBody?['pushKey']);
     final devices = await client2.listDevices();
     expect(devices.single.current, isTrue);
   });
@@ -851,9 +1084,7 @@ void main() {
       '&fp=${daemon.cert.fingerprintHex}&c=$validCode&n=Mac',
     );
 
-    final received = <BridgeEvent>[];
-    final sub = client.events.listen(received.add);
-    addTearDown(sub.cancel);
+    final firstSocket = daemon.nextSocket;
     final firstConnection = client.connectionRestored.first;
 
     await client.pair(
@@ -867,11 +1098,11 @@ void main() {
     );
     await firstConnection.timeout(const Duration(seconds: 5));
 
-    // Wait for first WebSocket connection.
-    await _waitFor(() => daemon.activeSockets.length == 1);
-    expect(daemon.seenEventSinceValues.first, 0);
+    final socket = await firstSocket;
+    expect(daemon.seenEventSinceValues, [0]);
 
-    daemon.activeSockets.first.add(
+    final received = client.events.firstWhere((e) => e.seq == 12);
+    socket.add(
       jsonEncode(<String, dynamic>{
         'seq': 12,
         'type': 'devices.changed',
@@ -881,41 +1112,24 @@ void main() {
       }),
     );
 
-    await _waitFor(() => received.any((e) => e.seq == 12));
+    await received.timeout(const Duration(seconds: 5));
     expect(client.settingsStore.loadLastEventSeq('dev_test_01'), 12);
 
     // Normal close triggers reconnect with since=12 and announces it.
     final reconnection = client.connectionRestored.first;
-    await daemon.activeSockets.first.close(1001, 'restart');
-    await _waitFor(
-      () =>
-          daemon.seenEventSinceValues.length >= 2 &&
-          daemon.activeSockets.length == 1,
-    );
-    expect(daemon.seenEventSinceValues.last, 12);
+    final secondSocket = daemon.nextSocket;
+    await socket.close(1001, 'restart');
+    final reconnected = await secondSocket;
+    expect(daemon.seenEventSinceValues, [0, 12]);
     await reconnection.timeout(const Duration(seconds: 5));
 
     // Close code 4401 transitions client to Unpaired and wipes keys.
-    await daemon.activeSockets.first.close(
-      EventsConnection.revokedCloseCode,
-      'revoked',
-    );
-    await _waitFor(() => client.phase == BridgeConnectionPhase.unpaired);
+    final unpaired = Completer<void>();
+    client.addListener(unpaired.complete);
+    await reconnected.close(EventsConnection.revokedCloseCode, 'revoked');
+    await unpaired.future.timeout(const Duration(seconds: 5));
 
     expect(client.phase, BridgeConnectionPhase.unpaired);
     expect(secureStore.snapshot, onlyRevocationMarker);
   });
-}
-
-Future<void> _waitFor(
-  bool Function() predicate, {
-  Duration timeout = const Duration(seconds: 5),
-}) async {
-  final deadline = DateTime.now().add(timeout);
-  while (!predicate()) {
-    if (DateTime.now().isAfter(deadline)) {
-      fail('Timed out waiting for condition');
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 15));
-  }
 }

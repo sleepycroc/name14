@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:name14/app.dart';
@@ -21,17 +22,15 @@ const _firebaseOptions = <String, dynamic>{
   'projectId': 'name14-test',
 };
 
-const _tap = <String, dynamic>{
-  'name14': <String, dynamic>{
-    'app': 'dori-dock',
-    'space': 'work',
-    'thread': '4F0C2B9A',
-    'seq': 42,
-  },
-  'pairing': 'dev_test',
+Map<String, dynamic> _tapFrom(String? pairing) => {
+  'pairing': ?pairing,
+  'app': 'dori-dock',
+  'space': 'work',
+  'thread': '4F0C2B9A',
+  'seq': 42,
 };
 
-Map<String, dynamic> _tapFrom(String pairing) => {..._tap, 'pairing': pairing};
+final _tap = _tapFrom('pair_test');
 
 class _Client extends FakeChatApiClient {
   _Client({required super.settingsStore, this.paired = true})
@@ -39,6 +38,7 @@ class _Client extends FakeChatApiClient {
 
   bool paired;
   String deviceId = 'dev_test';
+  bool hasPairingId = true;
   bool offline = false;
 
   @override
@@ -49,6 +49,8 @@ class _Client extends FakeChatApiClient {
   PairingRecord? get pairing => paired
       ? PairingRecord(
           deviceId: deviceId,
+          pairingId: hasPairingId ? deviceId.replaceFirst('dev', 'pair') : null,
+          pushKey: 'key of $deviceId',
           hosts: super.pairing!.hosts,
           port: super.pairing!.port,
           fingerprint: super.pairing!.fingerprint,
@@ -82,8 +84,10 @@ class _Client extends FakeChatApiClient {
 class _IosDriver implements IosPushPlatformDriver {
   late void Function(String token) onToken;
   late void Function(Object? payload) onTap;
+  Object? launchPayload;
   int permissionRequests = 0;
   String? tokenOnRegister;
+  bool keychainFails = false;
   final List<String> calls = <String>[];
 
   @override
@@ -93,14 +97,16 @@ class _IosDriver implements IosPushPlatformDriver {
   }) async {
     this.onToken = onToken;
     onTap = onNotificationTap;
+    if (launchPayload != null) onNotificationTap(launchPayload);
   }
 
   @override
   Future<void> requestPermission() async => permissionRequests += 1;
 
   @override
-  Future<void> register(String pairing) async {
-    calls.add('register $pairing');
+  Future<void> register({required String pairing, required String? key}) async {
+    calls.add('register $pairing with $key');
+    if (keychainFails) throw PlatformException(code: 'keychain');
     final token = tokenOnRegister;
     if (token != null) onToken(token);
   }
@@ -118,7 +124,7 @@ class _AndroidDriver implements AndroidPushPlatformDriver {
 
   @override
   Future<void> initialize({
-    required String? Function() currentPairing,
+    required PairingRecord? Function() currentPairing,
     required void Function(Object? payload) onNotificationTap,
   }) async {
     onTap = onNotificationTap;
@@ -313,10 +319,10 @@ void main() {
 
     await client.unpair();
     await tester.pumpAndSettle();
-    android.onTap(_tapFrom('dev_test'));
+    android.onTap(_tapFrom('pair_test'));
     client.completePairing(as: 'dev_new');
     await tester.pumpAndSettle();
-    android.onTap(_tapFrom('dev_test'));
+    android.onTap(_tapFrom('pair_test'));
     await tester.pumpAndSettle();
 
     expect(find.byType(VoiceThreadSessionScreen), findsNothing);
@@ -324,19 +330,28 @@ void main() {
     expect(methods, isNot(contains('threads.get')));
     expect(methods, isNot(contains('threads.markSeen')));
 
-    android.onTap(_tapFrom('dev_new'));
+    android.onTap(_tapFrom('pair_new'));
     await tester.pumpAndSettle();
     expect(find.byType(VoiceThreadSessionScreen), findsOneWidget);
   });
 
-  for (final (pairing, opens) in [('dev_old', false), ('dev_test', true)]) {
-    testWidgets('launching from a notification of $pairing '
+  for (final (platform, pairing, opens) in [
+    for (final platform in ['iOS', 'Android']) ...[
+      (platform, null, false),
+      (platform, 'pair_old', false),
+      (platform, 'pair_test', true),
+    ],
+  ]) {
+    testWidgets('launching $platform from a notification of pairing $pairing '
         '${opens ? 'opens its thread' : 'opens nothing'}', (tester) async {
       final client = await _client();
-      final controller = _controller(
-        client,
-        android: _AndroidDriver()..launchPayload = _tapFrom(pairing),
-      );
+      final payload = _tapFrom(pairing);
+      final controller = platform == 'iOS'
+          ? _controller(client, ios: _IosDriver()..launchPayload = payload)
+          : _controller(
+              client,
+              android: _AndroidDriver()..launchPayload = payload,
+            );
       await controller.initialize();
       await tester.pumpWidget(
         Name14App(apiClient: client, pushController: controller),
@@ -397,12 +412,50 @@ void main() {
     'iOS stops pushes on unpairing and registers again on pairing',
     () async {
       final client = await _client();
-      final ios = _IosDriver();
+      final ios = _IosDriver()..tokenOnRegister = 'aa';
       await _controller(client, ios: ios).initialize();
       await client.unpair();
       client.completePairing(as: 'dev_new');
       await pumpEventQueue();
-      expect(ios.calls, ['register dev_test', 'stop', 'register dev_new']);
+      // Also when iOS hands out the same token again.
+      expect(client.postedPushTokens, [('apns', 'aa'), ('apns', 'aa')]);
+      expect(ios.calls, [
+        'register pair_test with key of dev_test',
+        'stop',
+        'register pair_new with key of dev_new',
+      ]);
     },
   );
+
+  test('a phone that cannot store the push key says so and tries again on the '
+      'next sync', () async {
+    final client = await _client();
+    final ios = _IosDriver()
+      ..tokenOnRegister = 'aa'
+      ..keychainFails = true;
+    final controller = _controller(client, ios: ios);
+    await controller.initialize();
+    expect(controller.statusMessage, isNotNull);
+    expect(client.postedPushTokens, isEmpty);
+
+    ios.keychainFails = false;
+    await controller.sync();
+    await pumpEventQueue();
+    expect(controller.statusMessage, isNull);
+    expect(client.postedPushTokens, [('apns', 'aa')]);
+  });
+
+  test('a pairing saved without an id does not register and asks to pair '
+      'again', () async {
+    final client = await _client();
+    client.hasPairingId = false;
+    final ios = _IosDriver();
+    final controller = _controller(client, ios: ios);
+    await controller.initialize();
+    expect(ios.calls, isEmpty);
+    expect(
+      controller.statusMessage,
+      PushNotificationController.needsPairingMessage,
+    );
+  });
 }

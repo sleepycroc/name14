@@ -19,7 +19,10 @@ Future<void> confirmLocalErase(
         children: [
           Text(BridgeNetworkException.disconnectFailed),
           SizedBox(height: 12),
-          Text('이 휴대폰에서 인증 키와 파일만 지우면 Mac의 기기 목록에 계속 표시됩니다.'),
+          Text(
+            '이 휴대폰에서만 지우면 Mac의 기기 목록에 계속 표시됩니다. '
+            '나중에 앱이 그 Mac에 다시 연결할 수 있을 때 자동으로 연결을 해제합니다.',
+          ),
         ],
       ),
       actions: [
@@ -38,6 +41,6 @@ Future<void> confirmLocalErase(
     ),
   );
   if (erase == true && context.mounted && client.pairing == pairing) {
-    await client.transitionToUnpaired();
+    await client.eraseLocally();
   }
 }

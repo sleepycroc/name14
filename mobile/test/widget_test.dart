@@ -55,6 +55,7 @@ class _FakeBridgeApiClient extends BridgeApiClient {
     lastSubmission = submission;
     final record = PairingRecord(
       deviceId: 'dev_01',
+      pairingId: 'pair_01',
       hosts: submission.link.hosts,
       port: submission.link.port,
       fingerprint: submission.link.fingerprint,
@@ -153,6 +154,7 @@ void main() {
         initialPhase: BridgeConnectionPhase.paired,
         initialPairing: const PairingRecord(
           deviceId: 'self',
+          pairingId: 'pair_self',
           hosts: ['localhost'],
           port: 7414,
           fingerprint: validFp,
@@ -349,6 +351,7 @@ void main() {
     (tester) async {
       const record = PairingRecord(
         deviceId: 'dev_self',
+        pairingId: 'pair_self',
         hosts: <String>['100.104.202.112'],
         port: 7414,
         fingerprint: validFp,

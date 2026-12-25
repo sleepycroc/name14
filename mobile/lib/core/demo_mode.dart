@@ -133,6 +133,7 @@ class DemoBridgeApiClient extends BridgeApiClient {
 
   static const PairingRecord _demoPairing = PairingRecord(
     deviceId: 'demo_ios_01',
+    pairingId: 'demo',
     hosts: <String>['100.104.202.112'],
     port: 7414,
     fingerprint:
