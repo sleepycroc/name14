@@ -1,0 +1,5 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PUT /v1/blobs response",
+  "$ref": "common.schema.json#/$defs/blob"
+}

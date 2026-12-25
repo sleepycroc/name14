@@ -1,0 +1,10 @@
+{
+  "code": "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U",
+  "publicKey": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "name": "내 iPhone",
+  "platform": "ios",
+  "retention": {
+    "kind": "idle",
+    "days": 30
+  }
+}

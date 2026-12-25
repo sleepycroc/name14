@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /v1/pair response",
+  "type": "object",
+  "properties": {
+    "deviceId": {
+      "$ref": "common.schema.json#/$defs/opaqueId"
+    },
+    "macName": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "deviceId",
+    "macName"
+  ],
+  "additionalProperties": false
+}

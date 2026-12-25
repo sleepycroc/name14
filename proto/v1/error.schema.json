@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Error body of every non-2xx response",
+  "type": "object",
+  "properties": {
+    "error": {
+      "enum": [
+        "unauthorized",
+        "revoked",
+        "expired",
+        "bad_request",
+        "not_found",
+        "app_error"
+      ]
+    }
+  },
+  "required": [
+    "error"
+  ],
+  "additionalProperties": false
+}

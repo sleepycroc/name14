@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "chat@1 threads.send result",
+  "type": "object",
+  "properties": {
+    "threadId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "messageId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "enum": [
+        "working",
+        "waiting",
+        "done"
+      ]
+    }
+  },
+  "required": [
+    "threadId",
+    "messageId",
+    "status"
+  ],
+  "additionalProperties": false
+}

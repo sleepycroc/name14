@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Test vector for the session signature (not a wire message)",
+  "type": "object",
+  "properties": {
+    "seedHex": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "publicKey": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "pattern": "^[A-Za-z0-9+/]{43}=$"
+    },
+    "deviceId": {
+      "$ref": "common.schema.json#/$defs/opaqueId"
+    },
+    "timestamp": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "nonce": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "pattern": "^[A-Za-z0-9+/]{22}==$"
+    },
+    "certFingerprint": {
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "messageHex": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{2})+$"
+    },
+    "signature": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "pattern": "^[A-Za-z0-9+/]{86}==$"
+    }
+  },
+  "required": [
+    "seedHex",
+    "publicKey",
+    "deviceId",
+    "timestamp",
+    "nonce",
+    "certFingerprint",
+    "messageHex",
+    "signature"
+  ],
+  "additionalProperties": false
+}

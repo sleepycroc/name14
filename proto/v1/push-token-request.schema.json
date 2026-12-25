@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /v1/push-token request",
+  "type": "object",
+  "properties": {
+    "provider": {
+      "enum": [
+        "apns",
+        "fcm"
+      ]
+    },
+    "token": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "provider",
+    "token"
+  ],
+  "additionalProperties": false
+}

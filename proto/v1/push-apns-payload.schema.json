@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "APNs payload delivered to iOS",
+  "type": "object",
+  "properties": {
+    "aps": {
+      "type": "object",
+      "properties": {
+        "alert": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1
+            },
+            "body": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "title",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        "sound": {
+          "const": "default"
+        }
+      },
+      "required": [
+        "alert",
+        "sound"
+      ],
+      "additionalProperties": false
+    },
+    "name14": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "string",
+          "minLength": 1
+        },
+        "space": {
+          "type": "string",
+          "minLength": 1
+        },
+        "thread": {
+          "type": "string",
+          "minLength": 1
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "app",
+        "space",
+        "thread",
+        "seq"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "aps",
+    "name14"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /v1/apps/{app}/call request; params follow the called method's schema",
+  "type": "object",
+  "properties": {
+    "method": {
+      "type": "string",
+      "minLength": 1
+    },
+    "params": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "method",
+    "params"
+  ],
+  "additionalProperties": false
+}

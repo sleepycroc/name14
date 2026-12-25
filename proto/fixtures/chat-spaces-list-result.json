@@ -1,0 +1,14 @@
+{
+  "spaces": [
+    {
+      "id": "work",
+      "name": "업무",
+      "selected": true
+    },
+    {
+      "id": "personal",
+      "name": "개인",
+      "selected": false
+    }
+  ]
+}

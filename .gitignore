@@ -1,0 +1,7 @@
+.omo/evidence/
+.dart_tool/
+mobile/build/
+
+# Credentials
+*.p8
+service-account*.json

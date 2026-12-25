@@ -1,0 +1,21 @@
+{
+  "seq": 41,
+  "type": "thread.changed",
+  "app": "dori-dock",
+  "space": "work",
+  "payload": {
+    "thread": {
+      "id": "A81D77E3",
+      "title": null,
+      "displayTitle": "배포 상태 확인해줘",
+      "status": "working",
+      "createdAt": "2026-12-25T09:00:00Z",
+      "updatedAt": "2026-12-25T09:00:00Z",
+      "finishedAt": null,
+      "lastSeenAt": null,
+      "laneKey": null,
+      "laneStatus": null,
+      "unseenDone": false
+    }
+  }
+}
