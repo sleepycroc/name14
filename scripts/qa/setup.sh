@@ -13,30 +13,40 @@ cleanup_failed_setup() {
 }
 trap cleanup_failed_setup EXIT
 
+# Nothing may be written above guard_run_dir except the new, empty directory.
 run_tmp=${RUN_TMP:-}
+for home in "DORI_DOCK_HOME=${DORI_DOCK_HOME:-}" "NAME14_HOME=${NAME14_HOME:-}"; do
+	[[ -n ${home#*=} ]] || continue
+	refuse_real_home "${home#*=}"
+	case $home in
+	"DORI_DOCK_HOME=$run_tmp/dd" | "NAME14_HOME=$run_tmp/n14") ;;
+	*) die "$home does not belong to RUN_TMP; unset it" ;;
+	esac
+done
 if [[ -n $run_tmp ]]; then
 	refuse_real_home "$run_tmp"
 fi
 if [[ -n $run_tmp && -e $run_tmp ]]; then
 	[[ -f $run_tmp/$run_marker ]] || die "RUN_TMP=$run_tmp was not created by this harness; unset it"
-	run_tmp=$(cd "$run_tmp" && pwd -P)
+	run_tmp=$(resolve "$run_tmp")
 else
 	base=${TMPDIR:-/tmp}
+	refuse_real_home "$base"
 	created=$(mktemp -d "${base%/}/name14-qa.XXXXXX")
-	run_tmp=$(cd "$created" && pwd -P)
-	refuse_real_home "$run_tmp"
-	touch "$run_tmp/$run_marker"
+	run_tmp=$(resolve "$created")
 fi
+guard_run_dir "$run_tmp"
+export RUN_TMP=$run_tmp DORI_DOCK_HOME=$run_tmp/dd NAME14_HOME=$run_tmp/n14
 
+touch "$run_tmp/$run_marker"
 mkdir -p "$run_tmp/dd" "$run_tmp/n14" "$run_tmp/bin"
 chmod 700 "$run_tmp/n14"
-# Either directory could be a link that leads out of RUN_TMP.
-refuse_real_home "$(cd "$run_tmp/dd" && pwd -P)"
-refuse_real_home "$(cd "$run_tmp/n14" && pwd -P)"
 
 for id in qa qa2; do
 	mkdir -p "$run_tmp/dori/$id/state/lanes"
-	jq -n --arg dir "$run_tmp/dori/$id/state" '{stateDir: $dir}' >"$run_tmp/dori/$id/config.json"
+	if [[ ! -f $run_tmp/dori/$id/config.json ]]; then
+		jq -n --arg dir "$run_tmp/dori/$id/state" '{stateDir: $dir}' >"$run_tmp/dori/$id/config.json"
+	fi
 done
 if [[ ! -f $run_tmp/dd/settings.json ]]; then
 	# The hotkey is Control-Option-Command-F12, so a test app never takes the owner's Option-Space.
@@ -67,7 +77,6 @@ if [[ -z $dock ]]; then
 fi
 "$dock" api version >/dev/null || die "$dock does not support 'dori-dock api'"
 
-export RUN_TMP=$run_tmp
 if server_pid name14d >/dev/null || server_pid name14-fakepush >/dev/null; then
 	note "servers are running; keeping the binaries in $run_tmp/bin"
 else

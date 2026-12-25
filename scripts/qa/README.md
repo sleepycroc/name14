@@ -1,7 +1,8 @@
 # Simulator QA harness
 
 Runs name14 and dori-dock with throwaway data, and drives the simulators, the Android emulator and `node1`.
-It never uses `~/.dori-dock`, `~/.dori` or the installed name14 home: the scripts refuse to run if a path leads there.
+It never uses `~/.dori-dock`, any other `~/.dori*` or the installed name14 home. Before writing anything, every script
+follows the links in its paths and refuses to run if one leads there or out of `RUN_TMP`.
 
 Requires bash, jq, Go, Tailscale, Xcode, the Android SDK, JDK 17, and a dori-dock build with the JSON API.
 
@@ -200,8 +201,11 @@ Save evidence as `.omo/evidence/remote-bridge/task-13-S<n>-*`, with a screenshot
 
 Simulators cannot prove speech recognition with a real microphone. Say so in the report; the owner checks it on a phone.
 
-## Lint
+## Check the scripts
+
+`test-guards.sh` proves the refusals with a throwaway `HOME`. It starts no servers or devices.
 
 ```sh
 shellcheck -x scripts/qa/*.sh
+scripts/qa/test-guards.sh
 ```
