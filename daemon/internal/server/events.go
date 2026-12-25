@@ -20,6 +20,32 @@ func socketError(err error) {
 	}
 }
 
+// Accept writes its own HTTP errors. Preserve the handshake and hijacker on
+// success, but replace diagnostic text and HTTP/2-invalid upgrade headers on failure.
+type upgradeWriter struct {
+	http.ResponseWriter
+	rejected bool
+}
+
+func (w *upgradeWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *upgradeWriter) WriteHeader(status int) {
+	if status < 400 {
+		w.ResponseWriter.WriteHeader(status)
+		return
+	}
+	w.rejected = true
+	w.Header().Del("Connection")
+	w.Header().Del("Upgrade")
+	failure(w.ResponseWriter, status, "bad_request")
+}
+
+func (w *upgradeWriter) Write(p []byte) (int, error) {
+	if w.rejected {
+		return len(p), nil
+	}
+	return w.ResponseWriter.Write(p)
+}
+
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	var since int64
 	if value := r.URL.Query().Get("since"); value != "" {
@@ -30,7 +56,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		}
 		since = n
 	}
-	c, err := websocket.Accept(w, r, nil)
+	c, err := websocket.Accept(&upgradeWriter{ResponseWriter: w}, r, nil)
 	if err != nil {
 		return
 	}

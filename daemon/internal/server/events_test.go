@@ -129,6 +129,16 @@ func TestRevocationDuringUpgrade(t *testing.T) {
 	closed(ctx, t, c)
 }
 
+func TestEventsRequiresUpgradeJSON(t *testing.T) {
+	f := setup(t, false)
+	a := f.pair(0)
+	w := f.request("GET events", a.token, nil)
+	status(t, w, http.StatusUpgradeRequired)
+	if w.Body.String() != `{"error":"bad_request"}` || w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Upgrade") != "" {
+		t.Fatalf("headers=%v body=%q", w.Header(), w.Body)
+	}
+}
+
 func TestDevPushTokenRequiresDevModeAndAuthentication(t *testing.T) {
 	p := registry.PushToken{Provider: "fcm", Token: "dev"}
 	production := setup(t, false)
