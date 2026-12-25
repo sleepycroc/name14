@@ -9,11 +9,9 @@ so dori-dock contains no name14 code.
 
 ## Status
 
-The daemon pairs, authenticates, lists and revokes devices, and streams events.
-The file store and the push providers exist as packages that `name14d` does not serve yet,
-the dori-dock adapter is a stub, and the phone app is the Flutter starter project.
-Until those are connected, the sections below about push notifications and the phone screens describe
-how name14 is designed to work, not something you can use today.
+The daemon pairs and authenticates devices, runs the dori-dock adapter, serves files and streams
+thread events. It sends completion notifications when push credentials and device tokens are configured.
+The phone screens are still pending. The phone instructions below describe the intended workflow.
 
 ## Requirements
 
@@ -49,6 +47,21 @@ If you choose another home, export `NAME14_HOME` so that `name14` finds the daem
 The daemon's log is `logs/name14d.err.log` in the home.
 
 `uninstall` stops the daemon and removes the plist. It keeps the home: binaries, paired devices and files.
+
+### Connect dori-dock
+
+`install` copies the adapter binary. Register it with the installed CLI, then restart the LaunchAgent
+so the daemon reads the new manifest:
+
+```sh
+home="${NAME14_HOME:-$HOME/Library/Application Support/name14}"
+"$home/bin/name14" install-adapter dori-dock
+launchctl kickstart -k "gui/$(id -u)/com.sleepycroc.name14"
+```
+
+A paired client can now list apps with `GET /v1/apps` and send chat requests to
+`POST /v1/apps/dori-dock/call`, starting with `{"method":"spaces.list","params":{}}`.
+See the [adapter guide](docs/adapters.md) for `--bin`, `--dori-dock-home` and request examples.
 
 ## Pairing a phone
 

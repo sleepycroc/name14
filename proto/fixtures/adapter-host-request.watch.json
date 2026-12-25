@@ -1,0 +1,9 @@
+{
+  "id": "a2",
+  "method": "blobs.importPath",
+  "params": {
+    "space": "work",
+    "thread": "A81D77E3",
+    "path": "/tmp/example/report.pdf"
+  }
+}
