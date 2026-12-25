@@ -80,7 +80,7 @@ func TestRealDoriDock(t *testing.T) {
 	}
 }
 
-func writeSettings(t *testing.T, home string) {
+func writeSettings(t testing.TB, home string) {
 	t.Helper()
 	config := filepath.Join(home, "config.json")
 	settings := object{

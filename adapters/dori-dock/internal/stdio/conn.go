@@ -75,7 +75,7 @@ type failure struct {
 	Error *Error `json:"error"`
 }
 
-type event struct {
+type Event struct {
 	Event   string `json:"event"`
 	Space   string `json:"space"`
 	Payload any    `json:"payload"`
@@ -191,8 +191,8 @@ func (c *Conn) Call(ctx context.Context, method string, params, result any) erro
 }
 
 // Emit sends an unsolicited event.
-func (c *Conn) Emit(name, space string, payload any) error {
-	return c.write(event{Event: name, Space: space, Payload: payload})
+func (c *Conn) Emit(event any) error {
+	return c.write(event)
 }
 
 func (c *Conn) write(message any) error {

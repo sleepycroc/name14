@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/sleepycroc/name14/adapters/dori-dock/internal/chat"
-	"github.com/sleepycroc/name14/adapters/dori-dock/internal/dock"
 )
 
 func TestTitlesShowOnlyTheNameOfMacPaths(t *testing.T) {
@@ -30,9 +29,13 @@ func TestTitlesShowOnlyTheNameOfMacPaths(t *testing.T) {
 		"POST /v1/pair and/or ./etc/x, src/bin/y, 1/2": "POST /v1/pair and/or ./etc/x, src/bin/y, 1/2",
 	} {
 		t.Run(text, func(t *testing.T) {
-			got := chat.NewThread(dock.Thread{Title: &text, DisplayTitle: text})
-			if got.DisplayTitle != want || *got.Title != want {
-				t.Errorf("got %q and %q, want %q", got.DisplayTitle, *got.Title, want)
+			result, err := chat.Public(chat.Thread{Title: &text, DisplayTitle: text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := result.(map[string]any)
+			if got["displayTitle"] != want || got["title"] != want {
+				t.Errorf("got %q and %q, want %q", got["displayTitle"], got["title"], want)
 			}
 		})
 	}

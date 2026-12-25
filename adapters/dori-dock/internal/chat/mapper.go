@@ -35,17 +35,6 @@ func NewMapper(importFile Importer, log *slog.Logger) *Mapper {
 	return &Mapper{importFile: importFile, log: log, imported: map[fileKey]Blob{}}
 }
 
-// NewThread converts a thread. Titles can come from message text, so they are redacted too.
-func NewThread(thread dock.Thread) Thread {
-	out := Thread(thread)
-	out.DisplayTitle = redact(thread.DisplayTitle)
-	if thread.Title != nil {
-		title := redact(*thread.Title)
-		out.Title = &title
-	}
-	return out
-}
-
 // Messages converts messages, importing the files they refer to.
 func (m *Mapper) Messages(ctx context.Context, space string, messages []dock.Message) ([]Message, error) {
 	out := make([]Message, 0, len(messages))

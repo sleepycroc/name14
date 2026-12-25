@@ -67,7 +67,7 @@ func (filePart) part()        {}
 func (missingFilePart) part() {}
 func (urlPart) part()         {}
 
-func newText(text string) Part        { return textPart{Type: "text", Text: redact(text)} }
+func newText(text string) Part        { return textPart{Type: "text", Text: text} }
 func newFile(blob Blob) Part          { return filePart{Type: "file", Blob: blob} }
 func newMissingFile(name string) Part { return missingFilePart{Type: "missing_file", Name: name} }
 func newURL(url string) Part          { return urlPart{Type: "url", URL: url} }

@@ -149,16 +149,21 @@ func (w *watches) forward(ctx context.Context, space string, event dock.Event) {
 		payload = struct{}{}
 	case dock.ThreadChanged:
 		w.importFiles(ctx, space, event.Thread.ID)
-		payload = threadPayload{chat.NewThread(event.Thread)}
+		payload = threadPayload{chat.Thread(event.Thread)}
 	case dock.ThreadDone:
-		payload = threadPayload{chat.NewThread(event.Thread)}
+		payload = threadPayload{chat.Thread(event.Thread)}
 	default: // dori-dock may add events within API version 1.
 		return
 	}
 	if ctx.Err() != nil {
 		return
 	}
-	if err := w.conn.Emit(string(event.Name), space, payload); err != nil {
+	public, err := chat.Public(stdio.Event{Event: string(event.Name), Space: space, Payload: payload})
+	if err != nil {
+		w.log.Error("could not encode event", "err", err)
+		return
+	}
+	if err := w.conn.Emit(public); err != nil {
 		w.log.Error("could not send an event", "event", event.Name, "space", space, "err", err)
 	}
 }

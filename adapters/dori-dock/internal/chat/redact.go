@@ -2,16 +2,31 @@ package chat
 
 import (
 	"net/url"
+	"os"
 	"path"
 	"regexp"
 	"strings"
 )
 
-// macRoot matches the start of a path on this Mac. The top level of a macOS volume is fixed, so matching
-// its directories leaves other text that starts with a slash, such as API routes and commands, alone.
-const macRoot = `(?:~|/(?:Applications|Library|Network|System|Users|Volumes|bin|cores|dev|etc|home|nix|opt|private|sbin|tmp|usr|var))/`
+// Include nonstandard volume roots and the home even when the referenced
+// leaf is gone. Do not probe paths supplied in message text.
+func roots() string {
+	names := []string{"Applications", "Library", "Network", "System", "Users", "Volumes", "bin", "cores", "dev", "etc", "home", "nix", "opt", "private", "sbin", "tmp", "usr", "var"}
+	if entries, err := os.ReadDir("/"); err == nil {
+		for _, entry := range entries {
+			names = append(names, regexp.QuoteMeta(entry.Name()))
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "/" {
+		names = append(names, regexp.QuoteMeta(strings.TrimPrefix(home, "/")))
+	}
+	return `(?:~|/(?:` + strings.Join(names, "|") + `))`
+}
 
 var (
+	root     = roots()
+	macRoot  = root + `/`
+	rootOnly = regexp.MustCompile(`(?i)^(` + root + `)(?:$|[\s.,:;!?)\]}"'<>])`)
 	webURL   = regexp.MustCompile(`^(?i)(?:https?|wss?)://[^\s<>"'` + "`" + `]+`)
 	otherURL = regexp.MustCompile(`^(?i)[a-z][a-z0-9+.-]*://[^\s<>"'` + "`" + `]+`)
 	fileURL  = regexp.MustCompile(`^(?i)file://`)
@@ -19,6 +34,9 @@ var (
 	wrappedPath = regexp.MustCompile(`^(?i)(?:"` + macRoot + `[^"\n]*"|'` + macRoot + `[^'\n]*'|<` + macRoot + `[^>\n]*>|` +
 		"`" + macRoot + "[^`\n]*`" + `)`)
 	barePath = regexp.MustCompile(`^(?i)` + macRoot + `(?:\\.|[^\s\\<>"'` + "`" + `|;,])*`)
+	// Only continue past whitespace when another directory separator
+	// follows. Stop before flags, URLs, new absolute paths and punctuation.
+	continuation = regexp.MustCompile(`^(?:[ \t]+[\pL\pN_.()+-][\pL\pN_.()+-]*)+/[^\s<>"'` + "`" + `|;,]*`)
 	// innerPath finds a second path, which means the wrapped text is a command line, not one path.
 	innerPath = regexp.MustCompile(`(?i)\s-|[\s=:]` + macRoot)
 	urlPath   = regexp.MustCompile(`(?i)` + macRoot)
@@ -28,10 +46,13 @@ const trailingPunctuation = ".,:;!?)]}"
 
 // redact replaces every absolute Mac path in text with its last component.
 func redact(text string) string {
+	if !strings.Contains(text, "/") {
+		return text
+	}
 	var out strings.Builder
 	for i := 0; i < len(text); {
 		length, replacement := 0, ""
-		if startsToken(text, i) {
+		if startsToken(text, i) || text[i] == '/' && attached(text[:i]) {
 			length, replacement = redactAt(text[i:])
 		}
 		if length == 0 {
@@ -43,6 +64,11 @@ func redact(text string) string {
 		i += length
 	}
 	return out.String()
+}
+
+func attached(prefix string) bool {
+	start := strings.LastIndexAny(prefix, " \t\n=:'\"`(") + 1
+	return strings.HasPrefix(prefix[start:], "-") || strings.HasSuffix(prefix, "~")
 }
 
 // startsToken reports whether a path or URL can start at i, as opposed to continuing a relative path or a word.
@@ -77,8 +103,18 @@ func redactAt(rest string) (int, string) {
 		}
 	}
 	if match := barePath.FindString(rest); match != "" {
+		for {
+			next := continuation.FindString(rest[len(match):])
+			if next == "" || strings.HasPrefix(strings.TrimSpace(next), "-") {
+				break
+			}
+			match = rest[:len(match)+len(next)]
+		}
 		kept := trimPunctuation(match)
 		return len(kept), path.Base(kept)
+	}
+	if match := rootOnly.FindStringSubmatch(rest); match != nil {
+		return len(match[1]), path.Base(match[1])
 	}
 	return 0, ""
 }

@@ -66,7 +66,10 @@ func (a *adapter) handle(ctx context.Context, method string, params json.RawMess
 	if errors.As(err, &reported) {
 		return nil, &stdio.Error{Code: wireCode(reported.Code), Message: err.Error()}
 	}
-	return result, err
+	if err != nil {
+		return nil, err
+	}
+	return chat.Public(result)
 }
 
 func wireCode(code dock.ErrorCode) stdio.Code {
@@ -134,7 +137,7 @@ func (a *adapter) listThreads(ctx context.Context, params listParams) (any, erro
 	}
 	out := make([]chat.Thread, 0, len(threads))
 	for _, thread := range threads {
-		out = append(out, chat.NewThread(thread))
+		out = append(out, chat.Thread(thread))
 	}
 	return threadsResult{out}, nil
 }
@@ -151,7 +154,7 @@ func (a *adapter) getThread(ctx context.Context, params getParams) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	return historyResult{chat.NewThread(history.Thread), messages}, nil
+	return historyResult{chat.Thread(history.Thread), messages}, nil
 }
 
 func (a *adapter) send(ctx context.Context, params sendParams) (any, error) {
