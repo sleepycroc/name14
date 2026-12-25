@@ -1,4 +1,4 @@
-// Command name14 manages phones through the daemon's private socket.
+// Command name14 manages phones through the daemon's private socket and installs the daemon.
 package main
 
 import (
@@ -23,6 +23,14 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "install":
+			return install(args[1:])
+		case "uninstall":
+			return uninstall(args[1:])
+		}
+	}
 	var q admin.Request
 	switch {
 	case len(args) == 1 && args[0] == "status":
@@ -36,7 +44,7 @@ func run(args []string) error {
 		q.Method = "pair"
 		q.Params.Dev = len(args) == 2
 	default:
-		return fmt.Errorf("usage: name14 pair [--dev] | devices [revoke <id-or-prefix>] | status")
+		return fmt.Errorf("usage: name14 pair [--dev] | devices [revoke <id-or-prefix>] | status\n       %s\n       %s", installUsage, uninstallUsage)
 	}
 	home, err := registry.Home()
 	if err != nil {

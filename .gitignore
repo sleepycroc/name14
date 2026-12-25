@@ -5,3 +5,6 @@ mobile/build/
 # Credentials
 *.p8
 service-account*.json
+
+# Build output
+build/
