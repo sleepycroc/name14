@@ -179,6 +179,7 @@ void main() {
       expect(find.text('[동영상1] 재현영상.mp4'), findsOneWidget);
       expect(find.byKey(const Key('image_thumbnail_$imageSha')), findsOneWidget);
       expect(find.text('파일 없음 (삭제됨.log)'), findsOneWidget);
+      expect(find.textContaining('삭제됨.log'), findsOneWidget);
 
       // Nothing, the video included, downloads or opens before a tap.
       expect(client.downloadedShas, isEmpty);

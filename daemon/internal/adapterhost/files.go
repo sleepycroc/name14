@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -98,7 +97,7 @@ func (a *adapter) materialize(dir string, i int, sha string) (blobs.Blob, string
 	if err != nil {
 		return b, "", err
 	}
-	path := filepath.Join(dir, fmt.Sprintf("%d-%s", i, b.Name))
+	path := filepath.Join(dir, outboxName(i, b.Name))
 	_, err = io.Copy(dst, src)
 	if err = errors.Join(err, dst.Close()); err == nil {
 		err = os.Rename(dst.Name(), path)
@@ -160,6 +159,9 @@ func (a *adapter) restore(ref threadRef, m object) error {
 		return err
 	}
 	saved = saved[n:]
+	if parts, err = markVanished(parts, saved); err != nil {
+		return err
+	}
 	for i, raw := range parts {
 		var part filePart
 		if err := json.Unmarshal(raw, &part); err != nil {
@@ -189,8 +191,7 @@ func (a *adapter) restore(ref threadRef, m object) error {
 		parts[i] = encoded
 		pos++
 	}
-	// Moving the entire attachments directory also moves Dori's index.
-	// The CLI then emits plain text instead of a missing_file placeholder.
+	// A saved file that neither a part nor the text names goes after the text.
 	if pos == 0 && len(saved) == 0 {
 		return nil
 	}
