@@ -69,13 +69,18 @@ tell it. It tries again when it starts, returns to the foreground or gets a netw
 it is open, waiting 30 seconds at first and at most 5 minutes between tries. It deletes the entry once the Mac
 confirms.
 
-Until the Mac confirms, it may still send pushes. The erased phone can no longer decrypt them and does not show them. On iOS a
-silent notice remains when the app is not open. If the app's notification extension fails to run or takes longer than
+Until the Mac confirms, it may still send pushes. The erased phone can no longer decrypt them and does not show
+them. On iOS a silent notice remains when the app is not open. If the app's notification extension fails to run or takes longer than
 about 30 seconds, iOS shows the push as it was sent, which says only `Dori 작업 완료`.
 
-Queueing can fail, for example when secure storage cannot be written. The erase still succeeds, the app warns that
-it cannot tell the Mac, and nothing is retried. Revoke that phone on the Mac yourself. Do the same whenever a phone
-is lost or wiped:
+Storage failures can leave no queued revoke, and then the phone never tells the Mac:
+
+- If only queueing fails, the phone is erased and the pairing screen asks you to remove it on the Mac.
+- If secure storage cannot be written at all, you may instead see only
+  `연결은 해제됐지만 저장된 정보를 지우지 못했어요.` with a `다시 시도` button, which says nothing about the Mac.
+  Retrying can finish the erase but does not queue the revoke.
+
+Whenever a phone-only erase shows any error, and whenever a phone is lost or wiped, revoke it on the Mac:
 
 ```text
 name14 devices
