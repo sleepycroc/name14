@@ -113,6 +113,12 @@ func TestAdminSocketMatchesSchemas(t *testing.T) {
 		`{"jsonrpc":"2.0","id":[],"method":"status","params":{}}`,
 		`{"jsonrpc":"2.0","id":{},"method":"status","params":{}}`,
 		`{"jsonrpc":"2.0","id":1.5,"method":"status","params":{}}`,
+		`{"jsonrpc":"2.0","id":1.00000000000000000001,"method":"status","params":{}}`,
+		`{"jsonrpc":"2.0","id":9223372036854775808.5,"method":"status","params":{}}`,
+		`{"jsonrpc":"2.0","id":15e-1,"method":"status","params":{}}`,
+		`{"jsonrpc":"2.0","id":5e-99999999999999999999,"method":"status","params":{}}`,
+		`{"jsonrpc":"2.0","id":01,"method":"status","params":{}}`,
+		`{"jsonrpc":"2.0","id":1e99999999999999999999,"method":"status","params":{}}`,
 		`{"jsonrpc":"1.0","id":1,"method":"status","params":{}}`,
 		`{"jsonrpc":"2.0","id":"ok","method":"status","params":{"dev":false}}`,
 		`{"jsonrpc":"2.0","id":1,"method":"pair","params":{"dev":null}}`,
@@ -149,7 +155,7 @@ func TestAdminSocketMatchesSchemas(t *testing.T) {
 			}
 		})
 	}
-	for _, id := range []string{`1`, `-3`, `1.0`, `1e2`, `"x"`} {
+	for _, id := range []string{`1`, `-3`, `0`, `1.0`, `1e2`, `1.5e1`, `100e-2`, `-2.50E+1`, `0.0e-5`, `9223372036854775808`, `"x"`} {
 		t.Run("valid id "+id, func(t *testing.T) {
 			c, err := net.DialTimeout("unix", "admin.sock", time.Second)
 			if err != nil {

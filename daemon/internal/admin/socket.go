@@ -7,10 +7,11 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"math/big"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -80,9 +81,24 @@ func Listen(home string) (net.Listener, error) {
 
 // The schema allows any integer-valued JSON number as an ID, including 1.0 and 1e2.
 func integerID(raw json.RawMessage) bool {
-	n, ok := new(big.Float).SetString(string(raw))
-	return ok && n.IsInt()
+	m := jsonNumber.FindSubmatch(raw)
+	// The schema validator does not treat numbers with huge exponents as
+	// integers, so neither do we; this also bounds the work per request.
+	if m == nil || len(m[4]) > 6 {
+		return false
+	}
+	// Decide on the decimal text itself, never through a rounding float type:
+	// move the decimal point by the exponent and require only zeros after it.
+	whole, digits := len(m[1]), string(m[1])+string(m[2])
+	shift, _ := strconv.Atoi(string(m[4]))
+	if string(m[3]) == "-" {
+		shift = -shift
+	}
+	point := min(max(whole+shift, 0), len(digits))
+	return strings.Trim(digits[point:], "0") == ""
 }
+
+var jsonNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?)([0-9]+))?$`)
 
 // Decode one object without waiting for the client to close the socket.
 // Keep the raw ID for an exact echo, and distinguish absent params from {}.
