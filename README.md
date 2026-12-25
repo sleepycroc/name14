@@ -9,9 +9,18 @@ so dori-dock contains no name14 code.
 
 ## Status
 
-The daemon pairs and authenticates devices, runs the dori-dock adapter, serves files and streams
-thread events. It sends completion notifications when push credentials and device tokens are configured.
-The phone screens are still pending. The phone instructions below describe the intended workflow.
+The bridge is built end to end:
+
+- The Mac daemon pairs and authenticates phones, applies the retention period you chose, and lets you
+  disconnect a phone from the Mac or from any paired phone.
+- The dori-dock connector lists profiles and threads, reads and sends messages and marks threads as read.
+- Shared files are kept by the daemon, so a file stays available after the original moves or is deleted.
+- The daemon sends completion notifications through APNs and FCM once you add your credentials.
+- The phone app has pairing, the thread list and thread view, a composer, voice conversation,
+  attachments and notifications.
+
+Not yet proven on real hardware: push on an iPhone and on an Android phone
+(see [Push notifications](#push-notifications)).
 
 ## Requirements
 
@@ -47,6 +56,14 @@ If you choose another home, export `NAME14_HOME` so that `name14` finds the daem
 The daemon's log is `logs/name14d.err.log` in the home.
 
 `uninstall` stops the daemon and removes the plist. It keeps the home: binaries, paired devices and files.
+
+### Upgrade
+
+Update the Mac daemon before the phone app, because the newer app sends `attachmentNames` and a push key
+when pairing. Build again and repeat `name14 install`, then install the new app.
+
+A phone paired before notifications were tied to their pairing gets none after the app is updated.
+Disconnect it and pair again.
 
 ### Connect dori-dock
 
@@ -89,7 +106,10 @@ A paired phone can also list devices and disconnect any of them, itself included
 ## Push notifications
 
 You need your own Apple and Firebase credentials. Put them in `push.json` in the daemon's home.
-Relative key paths are resolved against that directory. Leave out a section to disable that provider.
+The home is `$NAME14_HOME`, by default `~/Library/Application Support/name14`, so the file is
+`$NAME14_HOME/push.json`. Relative key paths are resolved against that directory. Leave out a section to
+disable that provider. Every field shown is required in a section you include, unknown fields are rejected,
+and the daemon does not start with an invalid file.
 
 ```json
 {
@@ -117,7 +137,18 @@ Relative key paths are resolved against that directory. Leave out a section to d
 - **Android:** create a Firebase project with an Android app `com.sleepycroc.name14`, and download a
   service-account key. `android` holds that app's public client options; no `google-services.json` is needed.
 
-Keep the key files readable only by you, and never commit them.
+Keep the key files readable only by you, and never commit them. The daemon reads them at startup, so
+restart it after a change:
+
+```sh
+launchctl kickstart -k "gui/$(id -u)/com.sleepycroc.name14"
+```
+
+What works today:
+
+- **Real iPhone push needs the paid Apple Developer Program.** The owner can join from 2027-10-25.
+  Until then iOS push is proven on the simulator only, and the `apns` section is for later.
+- **Real Android push needs a Firebase project**, which is free. It has not been run against real FCM yet.
 
 ## Security
 
@@ -134,7 +165,7 @@ and every request is checked against the device registry. See [docs/security.md]
 | `mobile/` | Flutter app for iOS and Android |
 | `proto/` | [Wire contract](proto/README.md): JSON Schemas and sample messages |
 | `scripts/` | Build script and the [simulator QA harness](scripts/qa/README.md) |
-| `docs/` | [Security](docs/security.md), [adapters](docs/adapters.md), [git conventions](docs/contributing/git/) |
+| `docs/` | [Security](docs/security.md), [adapters](docs/adapters.md), [owner steps](docs/owner-steps.md), [git conventions](docs/contributing/git/) |
 
 ## Development
 
@@ -189,20 +220,30 @@ build/name14-devclient devices
 build/name14 devices
 ```
 
-Stop the daemon and delete `/tmp/name14-qa` afterwards.
+Stop the daemon afterwards.
 
-`name14-fakepush` stands in for APNs and FCM and records every request. Point the `baseURL` fields of
-`push.json` (and `fcm.tokenURL`, at `<URL>/token`) at the URL it prints:
+`name14-fakepush` stands in for APNs and FCM and records every request. In a third terminal, in the repository
+root, start it first:
 
 ```sh
 build/name14-fakepush --addr 127.0.0.1:7415 --record /tmp/name14-pushes.jsonl --cert-out /tmp/name14-fakepush.pem
 ```
 
+Write `/tmp/name14-qa/push.json` as in [Push notifications](#push-notifications), with the `baseURL` fields
+(and `fcm.tokenURL`, at `<URL>/token`) set to the URL it prints. The key files must exist, but locally generated
+keys are enough. Then restart the QA daemon so that it trusts the fake's certificate; it honors
+`NAME14_DEV_PUSH_CA` only together with `NAME14_DEV=1`:
+
+```sh
+export NAME14_HOME=/tmp/name14-qa NAME14_DEV=1 NAME14_DEV_PUSH_CA=/tmp/name14-fakepush.pem
+build/name14d --dev-loopback-only --port 17414
+```
+
+The daemon pushes when an adapter reports a finished thread, to the tokens that devices registered
+(`POST /v1/dev/push-token` registers a [synthetic one](proto/README.md#development-only-routes)).
+Delete `/tmp/name14-qa` when you are done.
+
 ## Owner steps
 
-These need your accounts or your hardware:
-
-1. Select your Apple development team in Xcode (open `mobile/ios/Runner.xcworkspace`).
-2. Create the APNs key and the Firebase project, and write `push.json`.
-3. Install the app on real phones, pair them, and check the microphone and notifications there.
-4. Decide on store distribution (App Store, TestFlight, Google Play).
+Installing on real phones, the Apple and Firebase accounts and a store release need you:
+see [owner steps](docs/owner-steps.md).

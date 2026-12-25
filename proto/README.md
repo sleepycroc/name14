@@ -38,11 +38,17 @@ Every error body is `{"error":"<code>"}` (`error` schema) and carries no further
 | Code | Status | Meaning |
 |---|---|---|
 | `unauthorized` | 401 | Missing or invalid credentials, or an invalid pairing |
-| `revoked` | 401 | The device was disconnected; sent only after its signature verified |
-| `expired` | 401 | The retention period ended; sent only after its signature verified |
+| `revoked` | 401 | The device was disconnected; sent only to a caller that proved who it is (below) |
+| `expired` | 401 | The retention period ended; sent only to a caller that proved who it is (below) |
 | `bad_request` | 400, 413, 416, 426 | Malformed input; a file over the size limit (413); an invalid or unsatisfiable `Range` on `GET /v1/blobs/{sha256}` (416); a non-WebSocket request to `/v1/events` (426) |
 | `not_found` | 404 | Unknown app, device or file |
 | `app_error` | 502 | The app's adapter failed |
+| `app_error` | 500 | Internal daemon fault while storing or reading a file |
+
+`revoked` and `expired` are returned in two cases: to `POST /v1/session` once the request's signature has
+verified, and to any other authenticated route for a bearer token that the daemon recognizes and that has not
+reached its own expiry. An unknown or expired session token, also one from before a daemon restart, gets
+`unauthorized`.
 
 ## Session signature
 
