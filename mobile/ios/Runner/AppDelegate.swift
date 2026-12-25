@@ -5,8 +5,9 @@ import UserNotifications
 /// Hands APNs tokens and notification taps to Dart (`MethodChannelIosPushPlatformDriver`).
 /// Whatever arrives before Dart calls `initialize` is kept and delivered then.
 ///
-/// iOS shows a push without running the app, so a notification cannot be tagged with its pairing.
-/// Its arrival time tells instead: only what arrived since the pairing began belongs to it.
+/// Every push names the pairing it was sent to. One for another pairing, or for none, is not shown
+/// while the app is open, and its tap is ignored. The pairing is stored here because a tap can
+/// launch the app before Dart runs.
 final class PushNotificationBridge {
   private var channel: FlutterMethodChannel?
   private var dartReady = false
@@ -14,9 +15,6 @@ final class PushNotificationBridge {
   private var pendingTap: [String: Any]?
   private let defaults = UserDefaults.standard
   private let pairingKey = "name14.push.pairing"
-  private let pairedSinceKey = "name14.push.paired_since"
-
-  var isPaired: Bool { defaults.string(forKey: pairingKey) != nil }
 
   func attach(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "com.sleepycroc.name14/push", binaryMessenger: messenger)
@@ -46,16 +44,12 @@ final class PushNotificationBridge {
   }
 
   private func register(pairing: String) {
-    if defaults.string(forKey: pairingKey) != pairing {
-      defaults.set(pairing, forKey: pairingKey)
-      defaults.set(Date(), forKey: pairedSinceKey)
-    }
+    defaults.set(pairing, forKey: pairingKey)
     UIApplication.shared.registerForRemoteNotifications()
   }
 
   private func stop() {
     defaults.removeObject(forKey: pairingKey)
-    defaults.removeObject(forKey: pairedSinceKey)
     token = nil
     pendingTap = nil
     UIApplication.shared.unregisterForRemoteNotifications()
@@ -67,13 +61,18 @@ final class PushNotificationBridge {
     flush()
   }
 
+  /// The thread data of a push sent to the current pairing, or nil for any other push.
+  func route(in userInfo: [AnyHashable: Any]) -> [String: Any]? {
+    guard let route = userInfo["name14"] as? [String: Any],
+      let pairing = route["pairing"] as? String,
+      pairing == defaults.string(forKey: pairingKey)
+    else { return nil }
+    return route
+  }
+
   func tapped(_ notification: UNNotification) {
-    guard let route = notification.request.content.userInfo["name14"],
-      let pairing = defaults.string(forKey: pairingKey),
-      let since = defaults.object(forKey: pairedSinceKey) as? Date,
-      notification.date >= since
-    else { return }
-    pendingTap = ["name14": route, "pairing": pairing]
+    guard let route = route(in: notification.request.content.userInfo) else { return }
+    pendingTap = ["name14": route]
     flush()
   }
 
@@ -132,7 +131,8 @@ final class PushNotificationBridge {
     willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
-    completionHandler(push.isPaired ? [.banner, .list, .sound] : [])
+    let isOurs = push.route(in: notification.request.content.userInfo) != nil
+    completionHandler(isOurs ? [.banner, .list, .sound] : [])
   }
 
   override func userNotificationCenter(

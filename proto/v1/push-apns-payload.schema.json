@@ -36,6 +36,9 @@
     "name14": {
       "type": "object",
       "properties": {
+        "pairing": {
+          "$ref": "common.schema.json#/$defs/opaqueId"
+        },
         "app": {
           "type": "string",
           "minLength": 1
@@ -54,6 +57,7 @@
         }
       },
       "required": [
+        "pairing",
         "app",
         "space",
         "thread",

@@ -21,8 +21,8 @@ type apnsSender struct {
 }
 
 type apnsPayload struct {
-	APS    apnsAPS   `json:"aps"`
-	Name14 threadRef `json:"name14"`
+	APS    apnsAPS    `json:"aps"`
+	Name14 apnsName14 `json:"name14"`
 }
 
 type apnsAPS struct {
@@ -35,26 +35,27 @@ type apnsAlert struct {
 	Body  string `json:"body"`
 }
 
-type threadRef struct {
-	App    string `json:"app"`
-	Space  string `json:"space"`
-	Thread string `json:"thread"`
-	Seq    int64  `json:"seq"`
+type apnsName14 struct {
+	Pairing string `json:"pairing"`
+	App     string `json:"app"`
+	Space   string `json:"space"`
+	Thread  string `json:"thread"`
+	Seq     int64  `json:"seq"`
 }
 
-func (s *apnsSender) send(ctx context.Context, deviceToken string, n Notification) error {
+func (s *apnsSender) send(ctx context.Context, device DeviceToken, n Notification) error {
 	jwt, err := s.token.get(s.cfg, time.Now())
 	if err != nil {
 		return err
 	}
 	payload, err := json.Marshal(apnsPayload{
 		APS:    apnsAPS{Alert: apnsAlert{Title: n.Title, Body: n.Body}, Sound: "default"},
-		Name14: threadRef{App: n.App, Space: n.Space, Thread: n.Thread, Seq: n.Seq},
+		Name14: apnsName14{Pairing: device.Pairing, App: n.App, Space: n.Space, Thread: n.Thread, Seq: n.Seq},
 	})
 	if err != nil {
 		return fmt.Errorf("encode payload: %w", err)
 	}
-	endpoint := s.cfg.BaseURL + "/3/device/" + url.PathEscape(deviceToken)
+	endpoint := s.cfg.BaseURL + "/3/device/" + url.PathEscape(device.Token)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)

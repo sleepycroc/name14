@@ -84,6 +84,7 @@ class _FakeBridgeDaemon {
       _writeJson(req, 200, <String, dynamic>{
         'deviceId': 'dev_test_01',
         'macName': '테스트 MacBook',
+        'pairing': 'pair_test_01',
       });
       return;
     }
@@ -621,6 +622,7 @@ void main() {
 
     expect(client.phase, BridgeConnectionPhase.paired);
     expect(record.deviceId, 'dev_test_01');
+    expect(record.pairingId, 'pair_test_01');
     expect(record.macName, '테스트 MacBook');
     expect(daemon.lastPairBody?['retention'], <String, dynamic>{
       'kind': 'idle',
@@ -693,6 +695,7 @@ void main() {
 
     expect(client2.phase, BridgeConnectionPhase.paired);
     expect(client2.pairing?.deviceId, 'dev_test_01');
+    expect(client2.pairing?.pairingId, 'pair_test_01');
     final devices = await client2.listDevices();
     expect(devices.single.current, isTrue);
   });

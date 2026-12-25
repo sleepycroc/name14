@@ -235,6 +235,7 @@ class BridgeApiClient extends ChangeNotifier {
       final decoded = _decodeJsonObject(response.body);
       final record = PairingRecord(
         deviceId: decoded['deviceId'] as String,
+        pairingId: decoded['pairing'] as String?,
         hosts: submission.link.hosts,
         port: submission.link.port,
         fingerprint: submission.link.fingerprint,

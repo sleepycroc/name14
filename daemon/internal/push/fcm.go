@@ -39,27 +39,28 @@ type fcmMessage struct {
 
 // fcmData values are all strings because FCM accepts nothing else.
 type fcmData struct {
-	Title  string `json:"title"`
-	Body   string `json:"body"`
-	App    string `json:"app"`
-	Space  string `json:"space"`
-	Thread string `json:"thread"`
-	Seq    string `json:"seq"`
+	Title   string `json:"title"`
+	Body    string `json:"body"`
+	Pairing string `json:"pairing"`
+	App     string `json:"app"`
+	Space   string `json:"space"`
+	Thread  string `json:"thread"`
+	Seq     string `json:"seq"`
 }
 
 type fcmAndroid struct {
 	Priority string `json:"priority"`
 }
 
-func (s *fcmSender) send(ctx context.Context, deviceToken string, n Notification) error {
+func (s *fcmSender) send(ctx context.Context, device DeviceToken, n Notification) error {
 	accessToken, err := s.accessToken.get(ctx, s.cfg, s.client)
 	if err != nil {
 		return fmt.Errorf("get access token: %w", err)
 	}
 	payload, err := json.Marshal(fcmRequest{Message: fcmMessage{
-		Token: deviceToken,
+		Token: device.Token,
 		Data: fcmData{
-			Title: n.Title, Body: n.Body,
+			Title: n.Title, Body: n.Body, Pairing: device.Pairing,
 			App: n.App, Space: n.Space, Thread: n.Thread, Seq: strconv.FormatInt(n.Seq, 10),
 		},
 		Android: fcmAndroid{Priority: "HIGH"},

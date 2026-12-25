@@ -13,7 +13,8 @@ import (
 	"github.com/sleepycroc/name14/daemon/internal/server"
 )
 
-func phone(t *testing.T, s *server.Server) string {
+func enroll(t *testing.T, s *server.Server) (pairing.Response, ed25519.PrivateKey) {
+	t.Helper()
 	link, err := s.Link(t.Context(), true)
 	check(t, err)
 	u, err := url.Parse(link)
@@ -24,6 +25,12 @@ func phone(t *testing.T, s *server.Server) string {
 	req.Retention.Kind = "forever"
 	device, err := s.Pair(t.Context(), req)
 	check(t, err)
+	return device, key
+}
+
+func phone(t *testing.T, s *server.Server) string {
+	t.Helper()
+	device, key := enroll(t, s)
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	p := auth.Request{ID: device.ID, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Nonce: base64.StdEncoding.EncodeToString(nonce[:])}

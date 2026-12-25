@@ -123,8 +123,8 @@ func TestFCMAssertionIsSignedWithTheServiceAccount(t *testing.T) {
 
 func TestOnlyDeadTokensAreRemoved(t *testing.T) {
 	const unregistered = `{"error":{"status":"NOT_FOUND","details":[{"errorCode":"UNREGISTERED"}]}}`
-	iphone := DeviceToken{"dev_iphone", ProviderAPNs, apnsDevice}
-	android := DeviceToken{"dev_android", ProviderFCM, fcmDevice}
+	iphone := DeviceToken{"dev_iphone", ProviderAPNs, apnsDevice, apnsPairing}
+	android := DeviceToken{"dev_android", ProviderFCM, fcmDevice, fcmPairing}
 	for name, test := range map[string]struct {
 		device  DeviceToken
 		reply   reply
@@ -194,7 +194,7 @@ func TestAccessTokenIsReusedUntilItIsAboutToExpire(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newFakeServer(t, reply{status: http.StatusOK, expiresIn: test.expiresIn})
-			store := &memoryStore{tokens: []DeviceToken{{"dev_android", ProviderFCM, fcmDevice}}}
+			store := &memoryStore{tokens: []DeviceToken{{"dev_android", ProviderFCM, fcmDevice, fcmPairing}}}
 			dispatcher := newTestDispatcher(t, fake, store, unchanged)
 			for range 2 {
 				if err := dispatcher.Notify(t.Context(), notification); err != nil {

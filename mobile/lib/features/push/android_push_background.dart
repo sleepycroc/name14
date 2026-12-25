@@ -43,8 +43,8 @@ Future<void> ensureAndroidFirebaseInitialized(AndroidPushConfig config) async {
   }
 }
 
-/// Shows the notification for a data-only FCM message, tagged with the pairing
-/// [currentPairing] returns, or nothing when the phone is not paired. The same
+/// Shows the notification for a data-only FCM message, or nothing when the
+/// message does not carry the pairing id [currentPairing] returns. The same
 /// message always gets the same notification id, so a repeated delivery
 /// replaces the first.
 Future<void> showAndroidNotificationForData(
@@ -56,8 +56,8 @@ Future<void> showAndroidNotificationForData(
   if (pairing == null) {
     return;
   }
-  final notification = parseFcmNotificationPayload(data, pairing: pairing);
-  if (notification == null) {
+  final notification = parseFcmNotificationPayload(data);
+  if (notification == null || notification.route.pairing != pairing) {
     return;
   }
   await plugin.show(
@@ -82,7 +82,7 @@ Future<void> showAndroidNotificationForData(
   }
 }
 
-/// The stored pairing's device id, or null when either store says it ended.
+/// The stored pairing's id, or null when either store says it ended.
 Future<String?> _storedPairing() async {
   final prefs = await SharedPreferences.getInstance();
   // This isolate outlives a message, and the app writes from another one.
@@ -92,7 +92,7 @@ Future<String?> _storedPairing() async {
       await secureStore.read(AppSettingsStore.unpairedKey) != null) {
     return null;
   }
-  return (await const PairingStore(secureStore).load())?.deviceId;
+  return (await const PairingStore(secureStore).load())?.pairingId;
 }
 
 /// Runs in its own isolate when a message arrives while the app is not open.

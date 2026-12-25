@@ -23,9 +23,14 @@ CREATE TABLE push_tokens(device_id TEXT NOT NULL REFERENCES devices(id), provide
 CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,created_at INTEGER NOT NULL,type TEXT NOT NULL,app TEXT,space TEXT,payload JSON NOT NULL);
 CREATE TABLE session_nonces(digest BLOB PRIMARY KEY,expires_at INTEGER NOT NULL);`
 
+// Devices paired before this migration get a value their phone never received,
+// so those phones drop every push until they pair again.
+const pairingSchema = `ALTER TABLE devices ADD COLUMN pairing TEXT NOT NULL DEFAULT '';
+UPDATE devices SET pairing=lower(hex(randomblob(16)));`
+
 type migration struct{ name, sql string }
 
-var migrations = []migration{{"core-v1", schema}}
+var migrations = []migration{{"core-v1", schema}, {"device-pairing-v1", pairingSchema}}
 
 // RegisterMigration adds a named, once-only migration at package initialization.
 func RegisterMigration(name, sql string) { migrations = append(migrations, migration{name, sql}) }

@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -105,7 +106,9 @@ func (f fixture) pair(days int) phone {
 	status(f.t, w, 200)
 	var d pairing.Response
 	check(f.t, json.Unmarshal(w.Body.Bytes(), &d))
-	if d.ID == "" || d.MacName != "Mac" {
+	raw, err := hex.DecodeString(d.Pairing)
+	check(f.t, err)
+	if d.ID == "" || d.MacName != "Mac" || len(raw) != 16 {
 		f.t.Fatal(d)
 	}
 	a := phone{key: k, id: d.ID}

@@ -94,6 +94,10 @@ The envelope is `{seq, type, app, space, payload}`.
 - iOS receives `push-apns-payload`.
 - For Android, the daemon posts `push-fcm-request` to FCM HTTP v1 (`messages:send`). It is a data-only message
   with priority `HIGH` and no `notification` block. The app receives `push-fcm-data` and shows the notification itself.
+- `pairing` is a random 128-bit value the daemon creates for each device when it pairs. The phone receives it in
+  `pair-response`, and every push to that device repeats it (`name14.pairing` on iOS, `pairing` in the FCM data).
+  The app does not show a push whose `pairing` is missing or different, and ignores a tap on one.
+  While the iOS app is not in the foreground, iOS shows pushes without asking it, so there only the tap is checked.
 
 ## Adapter stdio
 

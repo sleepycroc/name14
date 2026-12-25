@@ -26,11 +26,13 @@ const (
 	ProviderFCM  Provider = "fcm"
 )
 
-// DeviceToken is one push address of a paired device.
+// DeviceToken is one push address of a paired device. Every push to it carries Pairing,
+// so the phone can drop pushes from any other pairing.
 type DeviceToken struct {
 	DeviceID string
 	Provider Provider
 	Token    string
+	Pairing  string
 }
 
 // TokenStore supplies the push tokens of active devices and forgets the ones a provider reports as dead.
@@ -54,7 +56,7 @@ type Notification struct {
 var errTokenGone = errors.New("device token is no longer valid")
 
 type sender interface {
-	send(ctx context.Context, deviceToken string, n Notification) error
+	send(ctx context.Context, device DeviceToken, n Notification) error
 }
 
 // Dispatcher sends notifications to every active device. It is safe for concurrent use.
@@ -106,7 +108,7 @@ func (d *Dispatcher) deliver(ctx context.Context, token DeviceToken, n Notificat
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
-	err := provider.send(sendCtx, token.Token, n)
+	err := provider.send(sendCtx, token, n)
 	if !errors.Is(err, errTokenGone) {
 		return err
 	}

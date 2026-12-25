@@ -17,8 +17,8 @@ abstract interface class IosPushPlatformDriver {
 
   Future<void> requestPermission();
 
-  /// Asks for the push token. Taps carry [pairing] only when their notification
-  /// arrived after this was first called with it.
+  /// Asks for the push token. From now on, only pushes that carry [pairing] are
+  /// shown while the app is open, and only their taps are delivered.
   Future<void> register(String pairing);
 
   /// Stops pushes and removes every notification and undelivered tap.
@@ -62,8 +62,9 @@ class MethodChannelIosPushPlatformDriver implements IosPushPlatformDriver {
 }
 
 abstract interface class AndroidPushPlatformDriver {
-  /// Starts showing messages that arrive while the app is open and paired, and
-  /// delivering taps, including the tap that launched the app.
+  /// Starts showing messages that arrive while the app is open and carry the
+  /// current pairing id, and delivering taps, including the tap that launched
+  /// the app.
   Future<void> initialize({
     required String? Function() currentPairing,
     required void Function(Object? payload) onNotificationTap,

@@ -7,10 +7,12 @@ void main() {
     space: 'work',
     threadId: '4F0C2B9A',
     seq: 42,
+    pairing: 'pair_test',
   );
   const fcmData = <String, dynamic>{
     'title': 'Dori 작업 완료',
     'body': '로그인 버그 수정',
+    'pairing': 'pair_test',
     'app': 'dori-dock',
     'space': 'work',
     'thread': '4F0C2B9A',
@@ -25,6 +27,7 @@ void main() {
           'sound': 'default',
         },
         'name14': <Object?, Object?>{
+          'pairing': 'pair_test',
           'app': 'dori-dock',
           'space': 'work',
           'thread': '4F0C2B9A',
@@ -39,27 +42,15 @@ void main() {
       'thread', () {
     expect(parsePushThreadRoute(fcmData), route);
 
-    final notification = parseFcmNotificationPayload(
-      fcmData,
-      pairing: 'dev_test',
-    )!;
+    final notification = parseFcmNotificationPayload(fcmData)!;
     expect(notification.title, 'Dori 작업 완료');
     expect(notification.body, '로그인 버그 수정');
-    expect(
-      parsePushThreadRoute(notification.serializedPayload),
-      const PushThreadRoute(
-        app: 'dori-dock',
-        space: 'work',
-        threadId: '4F0C2B9A',
-        seq: 42,
-        pairing: 'dev_test',
-      ),
-    );
+    expect(parsePushThreadRoute(notification.serializedPayload), route);
   });
 
   test('only a repeated message shares its notification id', () {
     int idOf(Map<String, dynamic> data) =>
-        parseFcmNotificationPayload(data, pairing: 'dev_test')!.notificationId;
+        parseFcmNotificationPayload(data)!.notificationId;
     expect(idOf(Map<String, dynamic>.of(fcmData)), idOf(fcmData));
     expect(idOf({...fcmData, 'seq': '43'}), isNot(idOf(fcmData)));
   });

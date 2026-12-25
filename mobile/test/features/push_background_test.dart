@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const _pairing = PairingRecord(
   deviceId: 'dev_test',
+  pairingId: 'pair_test',
   hosts: <String>['100.104.202.112'],
   port: 7414,
   fingerprint:
@@ -21,16 +22,19 @@ const _pairing = PairingRecord(
   retention: RetentionPolicy.idle30Days,
 );
 
-const _message = RemoteMessage(
+RemoteMessage _messageFor(String? pairing) => RemoteMessage(
   data: <String, dynamic>{
     'title': 'Dori 작업 완료',
     'body': '로그인 버그 수정',
+    'pairing': ?pairing,
     'app': 'dori-dock',
     'space': 'work',
     'thread': '4F0C2B9A',
     'seq': '42',
   },
 );
+
+final _message = _messageFor('pair_test');
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -68,16 +72,31 @@ void main() {
     });
   }
 
-  test(
-    'a message for a paired phone is shown, tagged with its pairing',
-    () async {
+  final receivers = <String, Future<void> Function(RemoteMessage)>{
+    'in the background': firebaseMessagingBackgroundHandler,
+    'while the app is open': (message) => showAndroidNotificationForData(
+      FlutterLocalNotificationsPlugin(),
+      message.data,
+      () => _pairing.pairingId,
+    ),
+  };
+  for (final MapEntry(key: state, value: receive) in receivers.entries) {
+    test('a message for this pairing is shown $state', () async {
       store();
-      await firebaseMessagingBackgroundHandler(_message);
+      await receive(_message);
       final arguments = named('show').single.arguments as Map<Object?, Object?>;
-      expect(parsePushThreadRoute(arguments['payload'])!.pairing, 'dev_test');
+      expect(parsePushThreadRoute(arguments['payload'])!.pairing, 'pair_test');
       expect(named('cancel'), isEmpty);
-    },
-  );
+    });
+
+    test('a message for another pairing, or for none, is not shown '
+        '$state', () async {
+      store();
+      await receive(_messageFor('pair_other'));
+      await receive(_messageFor(null));
+      expect(named('show'), isEmpty);
+    });
+  }
 
   test('a late message is not shown once either store marks the revocation, or '
       'without a pairing', () async {

@@ -60,6 +60,7 @@ type Request struct {
 type Response struct {
 	ID      registry.DeviceID `json:"deviceId"`
 	MacName string            `json:"macName"`
+	Pairing string            `json:"pairing"`
 }
 
 func (s Service) Pair(ctx context.Context, p Request) (Response, error) {
@@ -89,6 +90,6 @@ func (s Service) Pair(ctx context.Context, p Request) (Response, error) {
 	default:
 		return Response{}, bad
 	}
-	id, err := s.Registry.Redeem(ctx, registry.Enrollment{Key: key, Name: p.Name, Platform: p.Platform, Retention: r, Hash: sha256.Sum256([]byte(p.Code))})
-	return Response{id, s.Host.Name}, err
+	device, err := s.Registry.Redeem(ctx, registry.Enrollment{Key: key, Name: p.Name, Platform: p.Platform, Retention: r, Hash: sha256.Sum256([]byte(p.Code))})
+	return Response{device.ID, s.Host.Name, device.Pairing}, err
 }

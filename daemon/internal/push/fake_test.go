@@ -25,6 +25,9 @@ import (
 const (
 	apnsDevice = "a1b2c3d4"
 	fcmDevice  = "fcm-registration-token"
+	// The pairing values of push-apns-payload.json and push-fcm-data.json.
+	apnsPairing = "7d1f4c9ab2e84f0693c5d8a17be2604f"
+	fcmPairing  = "c02b6e85d91a47f3ae7f30b4165dc98e"
 )
 
 type request struct {
@@ -98,7 +101,7 @@ func (s *memoryStore) Remove(_ context.Context, deviceID string, provider Provid
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tokens = slices.DeleteFunc(s.tokens, func(t DeviceToken) bool {
-		return t == DeviceToken{deviceID, provider, token}
+		return t.DeviceID == deviceID && t.Provider == provider && t.Token == token
 	})
 	return nil
 }
@@ -194,7 +197,7 @@ func newTestDispatcher(t *testing.T, fake *fakeServer, store TokenStore, edit fu
 
 func bothDevices() *memoryStore {
 	return &memoryStore{tokens: []DeviceToken{
-		{"dev_iphone", ProviderAPNs, apnsDevice},
-		{"dev_android", ProviderFCM, fcmDevice},
+		{"dev_iphone", ProviderAPNs, apnsDevice, apnsPairing},
+		{"dev_android", ProviderFCM, fcmDevice, fcmPairing},
 	}}
 }
