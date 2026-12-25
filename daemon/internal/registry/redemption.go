@@ -19,28 +19,55 @@ type Enrollment struct {
 
 var errRetry = errors.New("already paired with this key")
 
+// Include used codes only for idempotent retries by the same active key.
+// Scan every candidate before acting; SQLite never receives the submitted digest.
+func (e Enrollment) match(ctx context.Context, tx *sql.Tx, now int64) (int64, DeviceID, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT c.rowid,c.code_hash,c.device_id
+ FROM pairing_codes c LEFT JOIN devices d ON d.id=c.device_id
+ WHERE c.expires_at>? AND (c.used_at IS NULL OR (d.public_key=? AND d.revoked_at IS NULL))`, now, e.Key)
+	if err != nil {
+		return 0, "", err
+	}
+	defer closeRows(rows)
+	var matched int64
+	var previous DeviceID
+	for rows.Next() {
+		var row int64
+		var digest []byte
+		var device sql.NullString
+		if err := rows.Scan(&row, &digest, &device); err != nil {
+			return 0, "", err
+		}
+		if subtle.ConstantTimeCompare(digest, e.Hash[:]) == 1 {
+			matched = row
+			previous = DeviceID(device.String)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, "", err
+	}
+	if matched == 0 {
+		return 0, "", sql.ErrNoRows
+	}
+	return matched, previous, nil
+}
+
 func (r *Registry) Redeem(ctx context.Context, e Enrollment) (DeviceID, error) {
 	var id DeviceID
 	err := r.deviceChange(ctx, func(tx *sql.Tx) error {
 		now := r.clock.Now().UnixNano()
-		var stored []byte
-		var previous sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT code_hash,device_id FROM pairing_codes WHERE code_hash=? AND expires_at>?`, e.Hash[:], now).Scan(&stored, &previous); err != nil {
+		row, previous, err := e.match(ctx, tx, now)
+		if err != nil {
 			return err
 		}
-		if subtle.ConstantTimeCompare(stored, e.Hash[:]) != 1 {
-			return sql.ErrNoRows
-		}
-		if previous.Valid {
-			if err := tx.QueryRowContext(ctx, `SELECT id FROM devices WHERE id=? AND public_key=? AND revoked_at IS NULL`, previous.String, e.Key).Scan(&id); err != nil {
-				return err
-			}
+		if previous != "" {
+			id = previous
 			return errRetry
 		}
 		var raw [16]byte
 		rand.Read(raw[:])
 		id = DeviceID("dev_" + hex.EncodeToString(raw[:]))
-		res, err := tx.ExecContext(ctx, `UPDATE pairing_codes SET used_at=?,device_id=? WHERE code_hash=? AND expires_at>? AND used_at IS NULL`, now, id, e.Hash[:], now)
+		res, err := tx.ExecContext(ctx, `UPDATE pairing_codes SET used_at=?,device_id=? WHERE rowid=? AND expires_at>? AND used_at IS NULL`, now, id, row, now)
 		if err != nil {
 			return err
 		}
