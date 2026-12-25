@@ -28,36 +28,33 @@ type apnsPayload struct {
 type apnsAPS struct {
 	Alert apnsAlert `json:"alert"`
 	Sound string    `json:"sound"`
-	// 1 makes iOS run the app's notification service extension, which hides pushes from other pairings.
+	// 1 makes iOS run the app's notification service extension, which decrypts the content
+	// and hides pushes from other pairings.
 	MutableContent int `json:"mutable-content"`
 }
 
 type apnsAlert struct {
 	Title string `json:"title"`
-	Body  string `json:"body"`
 }
 
 type apnsName14 struct {
 	Pairing string `json:"pairing"`
-	App     string `json:"app"`
-	Space   string `json:"space"`
-	Thread  string `json:"thread"`
-	Seq     int64  `json:"seq"`
+	Sealed  string `json:"sealed,omitempty"`
 }
 
-func (s *apnsSender) send(ctx context.Context, device DeviceToken, n Notification) error {
+func (s *apnsSender) send(ctx context.Context, m message) error {
 	jwt, err := s.token.get(s.cfg, time.Now())
 	if err != nil {
 		return err
 	}
 	payload, err := json.Marshal(apnsPayload{
-		APS:    apnsAPS{Alert: apnsAlert{Title: n.Title, Body: n.Body}, Sound: "default", MutableContent: 1},
-		Name14: apnsName14{Pairing: device.Pairing, App: n.App, Space: n.Space, Thread: n.Thread, Seq: n.Seq},
+		APS:    apnsAPS{Alert: apnsAlert{Title: alertTitle}, Sound: "default", MutableContent: 1},
+		Name14: apnsName14{Pairing: m.pairing, Sealed: m.sealed},
 	})
 	if err != nil {
 		return fmt.Errorf("encode payload: %w", err)
 	}
-	endpoint := s.cfg.BaseURL + "/3/device/" + url.PathEscape(device.Token)
+	endpoint := s.cfg.BaseURL + "/3/device/" + url.PathEscape(m.token)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)

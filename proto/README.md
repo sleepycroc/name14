@@ -7,7 +7,8 @@ its adapters and the push services exchange.
 - `fixtures/<name>.json` or `fixtures/<name>.<variant>.json` is a sample of schema `<name>`.
   `daemon/proto_test.go` validates every fixture and requires at least one per schema.
 - v1 only grows. Clients must ignore fields and event types they do not know.
-- Fields that can be empty are sent as `null`, never left out. Only request fields marked optional may be omitted.
+- Fields that can be empty are sent as `null`, never left out. Only request fields marked optional, and `sealed` in
+  pushes, may be omitted.
 
 ## Transport
 
@@ -94,11 +95,19 @@ The envelope is `{seq, type, app, space, payload}`.
 - iOS receives `push-apns-payload`. `mutable-content` makes iOS run the app's notification service extension first.
 - For Android, the daemon posts `push-fcm-request` to FCM HTTP v1 (`messages:send`). It is a data-only message
   with priority `HIGH` and no `notification` block. The app receives `push-fcm-data` and shows the notification itself.
+- The only clear text is the title `Dori 작업 완료`. Which thread it is about is `push-content`, encrypted in `sealed`.
 - `pairing` is a random 128-bit value the daemon creates for each device when it pairs. The phone receives it in
   `pair-response`, and every push to that device repeats it (`name14.pairing` on iOS, `pairing` in the FCM data).
-  The app does not show a push whose `pairing` is missing or different, and ignores a tap on one.
-  While the iOS app is not in the foreground, its extension replaces such a push with a silent notice without
-  the title, text or thread. Removing it completely needs an entitlement that Apple grants on request.
+- `pushKey` in `pair-request` is a 32-byte key the phone creates for that pairing.
+- `sealed` is the base64 of a random 12-byte nonce, the AES-256-GCM ciphertext of the `push-content` JSON and the
+  16-byte tag. The additional authenticated data is the UTF-8 text of `pairing`.
+  `fixtures/push-sealed.json` is a fixed test vector. Its key is public: never use it for a real device.
+- A phone that paired without `pushKey` gets no `sealed` field and shows the title alone. Tapping it opens the app,
+  not a thread. A phone that has a key does not accept a push without `sealed`.
+- The app does not show a push whose `pairing` is missing or different, or that it cannot decrypt, and ignores a tap
+  on one. A tap opens the thread named in the decrypted content.
+  While the iOS app is not in the foreground, its extension replaces such a push with a silent notice.
+  Removing it completely needs an entitlement that Apple grants on request.
 
 ## Adapter stdio
 

@@ -27,12 +27,14 @@ const (
 )
 
 // DeviceToken is one push address of a paired device. Every push to it carries Pairing,
-// so the phone can drop pushes from any other pairing.
+// so the phone can drop pushes from any other pairing. Key encrypts what the push is about;
+// it is empty for a phone that paired without one.
 type DeviceToken struct {
 	DeviceID string
 	Provider Provider
 	Token    string
 	Pairing  string
+	Key      []byte
 }
 
 // TokenStore supplies the push tokens of active devices and forgets the ones a provider reports as dead.
@@ -42,10 +44,9 @@ type TokenStore interface {
 	Remove(ctx context.Context, deviceID string, provider Provider, token string) error
 }
 
-// Notification is one alert and the thread it opens.
+// Notification is one finished thread. Title is the thread's own.
 type Notification struct {
 	Title  string
-	Body   string
 	App    string
 	Space  string
 	Thread string
@@ -56,7 +57,7 @@ type Notification struct {
 var errTokenGone = errors.New("device token is no longer valid")
 
 type sender interface {
-	send(ctx context.Context, device DeviceToken, n Notification) error
+	send(ctx context.Context, m message) error
 }
 
 // Dispatcher sends notifications to every active device. It is safe for concurrent use.
@@ -106,9 +107,13 @@ func (d *Dispatcher) deliver(ctx context.Context, token DeviceToken, n Notificat
 		logger.WarnContext(ctx, "push skipped: provider not configured")
 		return nil
 	}
+	m, err := seal(token, n)
+	if err != nil {
+		return fmt.Errorf("seal push: %w", err)
+	}
 	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
-	err := provider.send(sendCtx, token, n)
+	err = provider.send(sendCtx, m)
 	if !errors.Is(err, errTokenGone) {
 		return err
 	}

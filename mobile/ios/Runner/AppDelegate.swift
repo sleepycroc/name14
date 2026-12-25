@@ -5,8 +5,8 @@ import UserNotifications
 /// Hands APNs tokens and notification taps to Dart (`MethodChannelIosPushPlatformDriver`).
 /// Whatever arrives before Dart calls `initialize` is kept and delivered then.
 ///
-/// Every push names the pairing it was sent to. One for another pairing, or for none, is not shown
-/// while the app is open, and its tap is ignored. `NotificationService` handles the other times.
+/// A push that `PushPairing` cannot read is not shown while the app is open, and its tap is ignored.
+/// `NotificationService` handles the other times.
 final class PushNotificationBridge {
   private var channel: FlutterMethodChannel?
   private var dartReady = false
@@ -29,8 +29,15 @@ final class PushNotificationBridge {
           }
         }
       case "register":
-        self?.register(pairing: call.arguments as! String)
-        result(nil)
+        let arguments = call.arguments as! [String: Any]
+        do {
+          try self?.register(
+            pairing: arguments["pairing"] as! String,
+            key: (arguments["key"] as? String).flatMap { Data(base64Encoded: $0) })
+          result(nil)
+        } catch {
+          result(FlutterError(code: "keychain", message: error.localizedDescription, details: nil))
+        }
       case "stop":
         self?.stop()
         result(nil)
@@ -41,13 +48,18 @@ final class PushNotificationBridge {
     self.channel = channel
   }
 
-  private func register(pairing: String) {
-    self.pairing.set(pairing)
+  private func register(pairing: String, key: Data?) throws {
+    try self.pairing.set(pairing: pairing, key: key)
     UIApplication.shared.registerForRemoteNotifications()
   }
 
   private func stop() {
-    pairing.set(nil)
+    do {
+      try pairing.clear()
+    } catch {
+      // Without a current pairing the key is never used, and the next pairing replaces it.
+      NSLog("name14: push key not deleted: %@", error.localizedDescription)
+    }
     token = nil
     pendingTap = nil
     UIApplication.shared.unregisterForRemoteNotifications()
@@ -60,12 +72,16 @@ final class PushNotificationBridge {
   }
 
   func accepts(_ notification: UNNotification) -> Bool {
-    pairing.route(in: notification.request.content.userInfo) != nil
+    pairing.read(notification.request.content.userInfo) != .foreign
   }
 
   func tapped(_ notification: UNNotification) {
-    guard let route = pairing.route(in: notification.request.content.userInfo) else { return }
-    pendingTap = ["name14": route]
+    guard case .opened(let push) = pairing.read(notification.request.content.userInfo),
+      let current = pairing.current
+    else { return }
+    pendingTap = [
+      "pairing": current, "app": push.app, "space": push.space, "thread": push.thread, "seq": push.seq,
+    ]
     flush()
   }
 

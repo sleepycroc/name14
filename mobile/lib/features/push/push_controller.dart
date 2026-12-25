@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/api_client.dart';
 import 'push_config.dart';
@@ -64,7 +65,7 @@ class PushNotificationController extends ChangeNotifier {
       );
     } else if (_platform == TargetPlatform.android) {
       await _androidDriver.initialize(
-        currentPairing: () => apiClient.pairing?.pairingId,
+        currentPairing: () => apiClient.pairing,
         onNotificationTap: _handleTap,
       );
     }
@@ -91,7 +92,8 @@ class PushNotificationController extends ChangeNotifier {
     if (_disposed || apiClient.phase != BridgeConnectionPhase.paired) {
       return;
     }
-    final pairing = apiClient.pairing?.pairingId;
+    final record = apiClient.pairing;
+    final pairing = record?.pairingId;
     if (pairing == null) {
       // Every push would be dropped, so there is no use in registering.
       _setStatus(needsPairingMessage);
@@ -101,7 +103,12 @@ class PushNotificationController extends ChangeNotifier {
       await _syncAndroid(++_syncRevision);
     } else {
       if (_platform == TargetPlatform.iOS) {
-        await _iosDriver.register(pairing);
+        try {
+          await _iosDriver.register(pairing: pairing, key: record?.pushKey);
+        } on PlatformException {
+          _setStatus(connectFailedMessage);
+          return;
+        }
       }
       await _postToken();
     }

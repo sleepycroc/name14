@@ -98,7 +98,7 @@ type Revocation struct {
 
 func (r *Registry) Revoke(ctx context.Context, id DeviceID, v Revocation) error {
 	return r.deviceChange(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, "UPDATE devices SET revoked_at=?,revoked_by=? WHERE id=? AND revoked_at IS NULL", v.At.UnixNano(), v.By, id)
+		res, err := tx.ExecContext(ctx, "UPDATE devices SET revoked_at=?,revoked_by=?,push_key=NULL WHERE id=? AND revoked_at IS NULL", v.At.UnixNano(), v.By, id)
 		if err != nil {
 			return err
 		}

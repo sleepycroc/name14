@@ -214,12 +214,14 @@ class BridgeApiClient extends ChangeNotifier {
     );
 
     try {
+      final pushKey = _randomBase64(32);
       final body = jsonEncode(<String, dynamic>{
         'code': submission.link.code,
         'publicKey': identity.publicKeyBase64,
         'name': submission.deviceName.trim(),
         'platform': submission.platform,
         'retention': submission.retention.toJson(),
+        'pushKey': pushKey,
       });
 
       final response = await _sendAcrossHosts(
@@ -243,6 +245,7 @@ class BridgeApiClient extends ChangeNotifier {
       final record = PairingRecord(
         deviceId: decoded['deviceId'] as String,
         pairingId: decoded['pairing'] as String?,
+        pushKey: pushKey,
         hosts: submission.link.hosts,
         port: submission.link.port,
         fingerprint: submission.link.fingerprint,
@@ -553,10 +556,9 @@ class BridgeApiClient extends ChangeNotifier {
       if (response.statusCode == 200) {
         final token = _decodeJsonObject(response.body)['token'] as String;
         response = await send(
-          (baseUri) async => http.Request(
-            'DELETE',
-            baseUri.replace(path: '/v1/devices/self'),
-          )..headers['Authorization'] = 'Bearer $token',
+          (baseUri) async =>
+              http.Request('DELETE', baseUri.replace(path: '/v1/devices/self'))
+                ..headers['Authorization'] = 'Bearer $token',
         );
       }
       final forgotten = switch (response.statusCode) {
@@ -943,6 +945,9 @@ class BridgeApiClient extends ChangeNotifier {
     return token;
   }
 
+  String _randomBase64(int length) =>
+      base64Encode(List.generate(length, (_) => _random.nextInt(256)));
+
   Future<http.Response> _requestSession({
     required DeviceIdentity identity,
     required String deviceId,
@@ -953,11 +958,7 @@ class BridgeApiClient extends ChangeNotifier {
     send,
   }) async {
     final timestamp = _formatRfc3339Utc(_clock().toUtc());
-    final nonceBytes = Uint8List(16);
-    for (var i = 0; i < nonceBytes.length; i++) {
-      nonceBytes[i] = _random.nextInt(256);
-    }
-    final nonceBase64 = base64Encode(nonceBytes);
+    final nonceBase64 = _randomBase64(16);
 
     final signatureBase64 = await identity.signSessionBase64(
       SessionSignInput(

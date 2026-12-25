@@ -4,40 +4,18 @@
   "type": "object",
   "properties": {
     "title": {
-      "type": "string",
-      "minLength": 1
-    },
-    "body": {
-      "type": "string"
+      "const": "Dori 작업 완료"
     },
     "pairing": {
       "$ref": "common.schema.json#/$defs/opaqueId"
     },
-    "app": {
-      "type": "string",
-      "minLength": 1
-    },
-    "space": {
-      "type": "string",
-      "minLength": 1
-    },
-    "thread": {
-      "type": "string",
-      "minLength": 1
-    },
-    "seq": {
-      "type": "string",
-      "pattern": "^[1-9][0-9]*$"
+    "sealed": {
+      "$ref": "common.schema.json#/$defs/sealedPush"
     }
   },
   "required": [
     "title",
-    "body",
-    "pairing",
-    "app",
-    "space",
-    "thread",
-    "seq"
+    "pairing"
   ],
   "additionalProperties": false
 }

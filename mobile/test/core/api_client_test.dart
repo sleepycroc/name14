@@ -648,6 +648,10 @@ void main() {
       final other = await _FakeBridgeDaemon.start();
       addTearDown(other.close);
       final paired = await register(store, mac: other);
+      expect(
+        other.lastPairBody?['pushKey'],
+        isNot(daemon.lastPairBody?['pushKey']),
+      );
       await _waitFor(() => daemon.droppedRequests == 2);
       expect(isQueued(), isTrue);
 
@@ -745,6 +749,8 @@ void main() {
     expect(client.phase, BridgeConnectionPhase.paired);
     expect(record.deviceId, 'dev_test_01');
     expect(record.pairingId, 'pair_test_01');
+    expect(base64Decode(record.pushKey!), hasLength(32));
+    expect(daemon.lastPairBody?['pushKey'], record.pushKey);
     expect(record.macName, '테스트 MacBook');
     expect(daemon.lastPairBody?['retention'], <String, dynamic>{
       'kind': 'idle',
@@ -818,6 +824,7 @@ void main() {
     expect(client2.phase, BridgeConnectionPhase.paired);
     expect(client2.pairing?.deviceId, 'dev_test_01');
     expect(client2.pairing?.pairingId, 'pair_test_01');
+    expect(client2.pairing?.pushKey, daemon.lastPairBody?['pushKey']);
     final devices = await client2.listDevices();
     expect(devices.single.current, isTrue);
   });

@@ -18,9 +18,9 @@ import (
 	"time"
 )
 
-// notification carries the values of the push fixtures in proto/fixtures.
+// notification carries the values of proto/fixtures/push-content.json.
 var notification = Notification{
-	Title: "Dori 작업 완료", Body: "로그인 버그 수정", App: "dori-dock", Space: "work", Thread: "4F0C2B9A", Seq: 42,
+	Title: "로그인 버그 수정", App: "dori-dock", Space: "work", Thread: "4F0C2B9A", Seq: 42,
 }
 
 func TestNotifyRoutesEachDeviceToItsProvider(t *testing.T) {
@@ -43,7 +43,13 @@ func TestNotifyRoutesEachDeviceToItsProvider(t *testing.T) {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
 	}
-	assertEqual(t, "APNs payload", parse(t, apns.body), fixture(t, "push-apns-payload.json"))
+	// The ciphertext differs every time; seal_test.go opens it.
+	apnsPayload, fcmRequest := parse(t, apns.body), parse(t, only(t, fake.requestsTo("/v1/")).body)
+	wantAPNs, wantFCM := fixture(t, "push-apns-payload.json"), fixture(t, "push-fcm-data.json")
+	apnsSealed, fcmSealed := sealedParts(t, fake)
+	wantAPNs["name14"].(object)["sealed"] = apnsSealed["sealed"]
+	wantFCM["sealed"] = fcmSealed["sealed"]
+	assertEqual(t, "APNs payload", apnsPayload, wantAPNs)
 
 	fcm := only(t, fake.requestsTo("/v1/"))
 	if fcm.path != "/v1/projects/name14-fixture/messages:send" {
@@ -52,9 +58,9 @@ func TestNotifyRoutesEachDeviceToItsProvider(t *testing.T) {
 	if got := fcm.header.Get("Authorization"); got != "Bearer access-1" {
 		t.Errorf("FCM authorization = %q", got)
 	}
-	assertEqual(t, "FCM request", parse(t, fcm.body), object{"message": object{
+	assertEqual(t, "FCM request", fcmRequest, object{"message": object{
 		"token":   fcmDevice,
-		"data":    fixture(t, "push-fcm-data.json"),
+		"data":    wantFCM,
 		"android": object{"priority": "HIGH"},
 	}})
 }
@@ -123,8 +129,8 @@ func TestFCMAssertionIsSignedWithTheServiceAccount(t *testing.T) {
 
 func TestOnlyDeadTokensAreRemoved(t *testing.T) {
 	const unregistered = `{"error":{"status":"NOT_FOUND","details":[{"errorCode":"UNREGISTERED"}]}}`
-	iphone := DeviceToken{"dev_iphone", ProviderAPNs, apnsDevice, apnsPairing}
-	android := DeviceToken{"dev_android", ProviderFCM, fcmDevice, fcmPairing}
+	iphone := DeviceToken{"dev_iphone", ProviderAPNs, apnsDevice, apnsPairing, apnsKey}
+	android := DeviceToken{"dev_android", ProviderFCM, fcmDevice, fcmPairing, fcmKey}
 	for name, test := range map[string]struct {
 		device  DeviceToken
 		reply   reply
@@ -194,7 +200,7 @@ func TestAccessTokenIsReusedUntilItIsAboutToExpire(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newFakeServer(t, reply{status: http.StatusOK, expiresIn: test.expiresIn})
-			store := &memoryStore{tokens: []DeviceToken{{"dev_android", ProviderFCM, fcmDevice, fcmPairing}}}
+			store := &memoryStore{tokens: []DeviceToken{{"dev_android", ProviderFCM, fcmDevice, fcmPairing, fcmKey}}}
 			dispatcher := newTestDispatcher(t, fake, store, unchanged)
 			for range 2 {
 				if err := dispatcher.Notify(t.Context(), notification); err != nil {

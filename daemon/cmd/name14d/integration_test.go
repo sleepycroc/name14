@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -69,11 +72,28 @@ func dockSettings(t *testing.T, home string) string {
 }
 
 type alert struct {
-	Name14 struct {
-		App, Space, Thread string
-		Seq                int64
-	}
-	APS struct{ Alert struct{ Title, Body string } }
+	Name14 struct{ Pairing, Sealed string }
+	APS    struct{ Alert struct{ Title, Body string } }
+}
+
+type pushContent struct {
+	Title, App, Space, Thread string
+	Seq                       int64
+}
+
+// open decrypts the push with the key that phone() pairs with.
+func (a alert) open(t *testing.T) (c pushContent) {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(a.Name14.Sealed)
+	check(t, err)
+	block, err := aes.NewCipher(make([]byte, 32))
+	check(t, err)
+	aead, err := cipher.NewGCM(block)
+	check(t, err)
+	plaintext, err := aead.Open(nil, raw[:12], raw[12:], []byte(a.Name14.Pairing))
+	check(t, err)
+	check(t, json.Unmarshal(plaintext, &c))
+	return c
 }
 
 func fakePush(t *testing.T, home string) (<-chan alert, *atomic.Int32) {
@@ -244,7 +264,10 @@ func TestRealDoriDock(t *testing.T) {
 	}
 	select {
 	case a := <-pushes:
-		if a.Name14.Seq != done.Seq || a.Name14.Thread != sent.ThreadID || a.APS.Alert.Title != "Dori 작업 완료" || a.APS.Alert.Body != payload.Thread.DisplayTitle {
+		if want := (pushContent{payload.Thread.DisplayTitle, "dori-dock", "t", sent.ThreadID, done.Seq}); a.open(t) != want {
+			t.Fatal(a.open(t))
+		}
+		if a.APS.Alert.Title != "Dori 작업 완료" || a.APS.Alert.Body != "" {
 			t.Fatal(a)
 		}
 	case <-ctx.Done():

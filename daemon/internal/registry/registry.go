@@ -28,9 +28,12 @@ CREATE TABLE session_nonces(digest BLOB PRIMARY KEY,expires_at INTEGER NOT NULL)
 const pairingSchema = `ALTER TABLE devices ADD COLUMN pairing TEXT NOT NULL DEFAULT '';
 UPDATE devices SET pairing=lower(hex(randomblob(16)));`
 
+// NULL for a phone that paired without a push key.
+const pushKeySchema = `ALTER TABLE devices ADD COLUMN push_key BLOB;`
+
 type migration struct{ name, sql string }
 
-var migrations = []migration{{"core-v1", schema}, {"device-pairing-v1", pairingSchema}}
+var migrations = []migration{{"core-v1", schema}, {"device-pairing-v1", pairingSchema}, {"device-push-key-v1", pushKeySchema}}
 
 // RegisterMigration adds a named, once-only migration at package initialization.
 func RegisterMigration(name, sql string) { migrations = append(migrations, migration{name, sql}) }

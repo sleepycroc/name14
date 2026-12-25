@@ -15,6 +15,7 @@ type Enrollment struct {
 	Name, Platform string
 	Retention      Retention
 	Hash           [32]byte
+	PushKey        []byte
 }
 
 // Registration identifies a paired device. Pairing is a random value that every
@@ -83,11 +84,12 @@ func (r *Registry) Redeem(ctx context.Context, e Enrollment) (Registration, erro
 		if n != 1 {
 			return sql.ErrNoRows
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO devices(id,name,platform,public_key,created_at,last_seen_at,retention_kind,retention_seconds,pairing) VALUES(?,?,?,?,?,?,?,?,?)`, device.ID, e.Name, e.Platform, e.Key, now, now, e.Retention.Kind, e.Retention.Days*int((24*time.Hour)/time.Second), device.Pairing)
+		_, err = tx.ExecContext(ctx, `INSERT INTO devices(id,name,platform,public_key,created_at,last_seen_at,retention_kind,retention_seconds,pairing,push_key) VALUES(?,?,?,?,?,?,?,?,?,?)`, device.ID, e.Name, e.Platform, e.Key, now, now, e.Retention.Kind, e.Retention.Days*int((24*time.Hour)/time.Second), device.Pairing, e.PushKey)
 		return err
 	})
 	if errors.Is(err, errRetry) {
-		return device, nil
+		// The phone never saw the first response and may have made a new key since.
+		_, err = r.db.ExecContext(ctx, "UPDATE devices SET push_key=? WHERE id=? AND revoked_at IS NULL", e.PushKey, device.ID)
 	}
 	return device, err
 }

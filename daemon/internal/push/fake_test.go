@@ -37,6 +37,12 @@ type request struct {
 	body   []byte
 }
 
+// The key of push-sealed.json, and another one.
+var (
+	apnsKey = []byte("\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f")
+	fcmKey  = []byte("another-push-key-of-32-bytes-abc")
+)
+
 // fakeServer plays APNs, FCM and the OAuth2 token endpoint, and answers every push with the same reply.
 type fakeServer struct {
 	*httptest.Server
@@ -197,7 +203,7 @@ func newTestDispatcher(t *testing.T, fake *fakeServer, store TokenStore, edit fu
 
 func bothDevices() *memoryStore {
 	return &memoryStore{tokens: []DeviceToken{
-		{"dev_iphone", ProviderAPNs, apnsDevice, apnsPairing},
-		{"dev_android", ProviderFCM, fcmDevice, fcmPairing},
+		{"dev_iphone", ProviderAPNs, apnsDevice, apnsPairing, apnsKey},
+		{"dev_android", ProviderFCM, fcmDevice, fcmPairing, fcmKey},
 	}}
 }

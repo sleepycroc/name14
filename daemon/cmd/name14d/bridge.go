@@ -82,7 +82,7 @@ func (t tokens) Tokens(ctx context.Context) ([]push.DeviceToken, error) {
 	for _, d := range devices {
 		active[string(d.ID)] = true
 	}
-	rows, err := t.s.Registry.DB().QueryContext(ctx, "SELECT t.device_id,t.provider,t.token,d.pairing FROM push_tokens t JOIN devices d ON d.id=t.device_id")
+	rows, err := t.s.Registry.DB().QueryContext(ctx, "SELECT t.device_id,t.provider,t.token,d.pairing,d.push_key FROM push_tokens t JOIN devices d ON d.id=t.device_id")
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (t tokens) Tokens(ctx context.Context) ([]push.DeviceToken, error) {
 	var out []push.DeviceToken
 	for rows.Next() {
 		var token push.DeviceToken
-		if err := rows.Scan(&token.DeviceID, &token.Provider, &token.Token, &token.Pairing); err != nil {
+		if err := rows.Scan(&token.DeviceID, &token.Provider, &token.Token, &token.Pairing, &token.Key); err != nil {
 			return nil, err
 		}
 		if active[token.DeviceID] {

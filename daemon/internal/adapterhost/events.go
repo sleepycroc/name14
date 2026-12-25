@@ -163,5 +163,5 @@ func (a *adapter) finish(ctx context.Context, e frame, t thread) error {
 		return err
 	}
 	title := []rune(t.DisplayTitle)
-	return a.cfg.Notify(ctx, push.Notification{Title: "Dori 작업 완료", Body: string(title[:min(120, len(title))]), App: a.ID, Space: e.Space, Thread: t.ID, Seq: seq})
+	return a.cfg.Notify(ctx, push.Notification{Title: string(title[:min(120, len(title))]), App: a.ID, Space: e.Space, Thread: t.ID, Seq: seq})
 }

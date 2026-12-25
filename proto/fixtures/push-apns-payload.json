@@ -1,17 +1,13 @@
 {
   "aps": {
     "alert": {
-      "title": "Dori 작업 완료",
-      "body": "로그인 버그 수정"
+      "title": "Dori 작업 완료"
     },
     "sound": "default",
     "mutable-content": 1
   },
   "name14": {
     "pairing": "7d1f4c9ab2e84f0693c5d8a17be2604f",
-    "app": "dori-dock",
-    "space": "work",
-    "thread": "4F0C2B9A",
-    "seq": 42
+    "sealed": "QEFCQ0RFRkdISUpLmZvaSlJQ4iH35vyXB46k45Vb6nxch4vJwP9uCR+LAXsNKt+Ov8mvdhvWbwDjZPK+pBLBEx/lkXngebEmHchfr5Z494YmqkPYMqAHp6xayC5+O2CJEis2o1WlQE45OhBnyg5dYq/lrM0VE28EaluLPdU="
   }
 }

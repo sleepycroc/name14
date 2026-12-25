@@ -164,6 +164,7 @@ class PairingRecord {
     required this.fingerprint,
     required this.macName,
     required this.retention,
+    this.pushKey,
   });
 
   final String deviceId;
@@ -177,9 +178,14 @@ class PairingRecord {
   final String macName;
   final RetentionPolicy retention;
 
+  /// base64 of the 32-byte key that decrypts pushes. Null for a pairing made
+  /// before phones sent one; its pushes only say that something finished.
+  final String? pushKey;
+
   Map<String, dynamic> toJson() => {
     'deviceId': deviceId,
     'pairingId': pairingId,
+    'pushKey': pushKey,
     'hosts': hosts,
     'port': port,
     'fingerprint': fingerprint,
@@ -192,6 +198,7 @@ class PairingRecord {
     return PairingRecord(
       deviceId: json['deviceId'] as String,
       pairingId: json['pairingId'] as String?,
+      pushKey: json['pushKey'] as String?,
       hosts: List<String>.unmodifiable(rawHosts.map((e) => e as String)),
       port: (json['port'] as num).toInt(),
       fingerprint: (json['fingerprint'] as String).toLowerCase(),

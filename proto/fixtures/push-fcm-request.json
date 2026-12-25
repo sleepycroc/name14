@@ -3,12 +3,8 @@
     "token": "fixture-fcm-registration-token",
     "data": {
       "title": "Dori 작업 완료",
-      "body": "로그인 버그 수정",
       "pairing": "c02b6e85d91a47f3ae7f30b4165dc98e",
-      "app": "dori-dock",
-      "space": "work",
-      "thread": "4F0C2B9A",
-      "seq": "42"
+      "sealed": "UFFSU1RVVldYWVpbyoLce0VDEi8OLeG78eM0FzBx9x+TRP3qFUT4tjiSzJl05Gr6B1HJUB+wCCmdqoK+lDNRbF8YuUI6yGwCdO0COtgWINjidlTJucdAut3aBI/fWcagOkwShaZoXWMrBeNCdc+zdwdjQ2Oe43TEoxZITDo="
     },
     "android": {
       "priority": "HIGH"
