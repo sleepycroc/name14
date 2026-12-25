@@ -2,8 +2,11 @@ package chat
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/url"
 	"os"
@@ -27,13 +30,13 @@ type Mapper struct {
 
 	mu       sync.Mutex
 	imported map[fileKey]Blob
-	uploads  map[fileKey]bool
+	uploads  map[fileKey]func() (Blob, error)
 }
 
 type fileKey struct{ space, message, path string }
 
 func NewMapper(importFile Importer, log *slog.Logger) *Mapper {
-	return &Mapper{importFile: importFile, log: log, imported: map[fileKey]Blob{}, uploads: map[fileKey]bool{}}
+	return &Mapper{importFile: importFile, log: log, imported: map[fileKey]Blob{}, uploads: make(map[fileKey]func() (Blob, error))}
 }
 
 // Record only explicit send attachments. The CLI also promotes paths found
@@ -42,25 +45,44 @@ func (m *Mapper) RecordUploads(space, message string, paths []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, p := range paths {
-		m.uploads[fileKey{space, message, filepath.Base(p)}] = true
+		key := fileKey{space, message, filepath.Base(p)}
+		if m.uploads[key] == nil {
+			m.uploads[key] = sync.OnceValues(func() (Blob, error) { return uploadedBlob(p) })
+		}
 	}
 }
 
-func (m *Mapper) uploaded(k fileKey) bool {
-	home := os.Getenv("DORI_DOCK_HOME")
-	if home == "" {
-		user, err := os.UserHomeDir()
-		if err != nil {
-			return false
-		}
-		home = filepath.Join(user, ".dori-dock")
+// Only read the daemon-provided outbox copy, never a path from owner history.
+// The daemon already has the bytes and restores the original name and MIME.
+func uploadedBlob(path string) (Blob, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return Blob{}, err
 	}
-	if filepath.Dir(filepath.Dir(k.path)) != filepath.Join(home, k.space, "attachments") {
-		return false
+	defer file.Close()
+	hash := sha256.New()
+	size, err := io.Copy(hash, file)
+	if err != nil {
+		return Blob{}, err
 	}
+	return Blob{SHA256: hex.EncodeToString(hash.Sum(nil)), Size: size, Name: filepath.Base(path), MIME: "application/octet-stream"}, nil
+}
+
+func (m *Mapper) ownerPart(k fileKey, exists bool) Part {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.uploads[fileKey{k.space, k.message, filepath.Base(k.path)}]
+	load := m.uploads[k]
+	m.mu.Unlock()
+	if load == nil {
+		return newText(k.path)
+	}
+	if exists {
+		b, err := load()
+		if err == nil {
+			return newFile(b)
+		}
+		m.log.Warn("could not read upload metadata", "err", err)
+	}
+	return newMissingFile(k.path)
 }
 
 // Messages converts messages, importing the files they refer to.
@@ -75,8 +97,13 @@ func (m *Mapper) Messages(ctx context.Context, space string, messages []dock.Mes
 			Evidence: make([]Part, 0, len(message.Evidence)),
 		}
 		for _, segment := range message.Segments {
-			if segment.Type == dock.FileSegment && !local && !(message.Role == "owner" && m.uploaded(fileKey{space, message.ID, segment.Path})) {
-				mapped.Segments = append(mapped.Segments, newText(filepath.Base(segment.Path)))
+			if segment.Type == dock.FileSegment && !local {
+				name := filepath.Base(segment.Path)
+				part := newText(name)
+				if message.Role == "owner" {
+					part = m.ownerPart(fileKey{space, message.ID, name}, segment.Exists)
+				}
+				mapped.Segments = append(mapped.Segments, part)
 				continue
 			}
 			part, err := m.segment(ctx, space, message.ID, segment)
