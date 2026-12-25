@@ -8,6 +8,8 @@ revoked in S8.
 A second run on the same day, on name14 `d30a3a4`, added the Android paste-link pairing (S1), the change of Macs (S8, S10)
 and the file names. It used two daemons with separate homes, A as the old Mac and B as the new one.
 
+A third run, on name14 `9c1f235`, tapped an encrypted push on the iPhone with the app closed (S10).
+
 The evidence files are `.omo/evidence/remote-bridge/task-13-<name>` in the main checkout and are not in Git.
 
 | Scenario | Result | Evidence | Proven | Owner check |
@@ -21,7 +23,7 @@ The evidence files are `.omo/evidence/remote-bridge/task-13-<name>` in the main 
 | S7 Retention | PASS | `S7-*` | At +721h the 30-day iPhone returned to pairing and said why. At +8760h the Android phone still worked. | None |
 | S8 Revoking | PASS | `S8-*`, `S8b-*` | Android showed pairing within 0.5 s of `name14 devices revoke`, and iOS kept working. The iPhone then disconnected itself and left the list. Each phone also erased its pairing while A was stopped and paired with B; once A was back and the app was opened, A dropped the phone by itself. | None |
 | S9 Durable files | PASS | `S9-*` | With the app cache empty and dori-dock's attachments moved away, sent files and a Dori file that was never opened before still opened. | None |
-| S10 Push | PASS | `S10-*`, `S10b-*` | A finished thread sent APNs and FCM requests to fakepush. With the app closed, each phone showed "Dori 작업 완료", and tapping it opened the thread. After the change of Macs, A's push to the old registration showed nothing on Android and never the thread title on iOS, while B's push showed its title on both. | Real delivery, see below |
+| S10 Push | PASS | `S10-*`, `S10b-*`, `S10c-*` | A finished thread sent APNs and FCM requests to fakepush. With the app closed, each phone showed "Dori 작업 완료", and tapping it opened the thread. After the change of Macs, A's push to the old registration showed nothing on Android and never the thread title on iOS, while B's push showed its title on both. On iOS the daemon's exact encrypted push, with no thread in clear text, started the closed app on tap and opened its thread, not the newer one. With a wrong pairing value the same push opened only the list. | Real delivery, see below |
 
 ## Limits
 
