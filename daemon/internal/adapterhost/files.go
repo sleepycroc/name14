@@ -34,22 +34,10 @@ type adapterSend struct {
 	Paths []string `json:"attachmentPaths"`
 }
 
-var (
-	uuid   = regexp.MustCompile(`(?i)^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
-	digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
-)
-
-// canonicalID returns the lowercase form of a UUID, because clients and tools may spell the same one in either
-// case. Any other id is opaque and stays as it is.
-func canonicalID(id string) string {
-	if uuid.MatchString(id) {
-		return strings.ToLower(id)
-	}
-	return id
-}
+var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (p phoneSend) valid() bool {
-	if p.Space == "" || p.Thread != nil && *p.Thread == "" || p.Text == nil || p.Attachments == nil || !uuid.MatchString(p.Key) {
+	if p.Space == "" || p.Thread != nil && *p.Thread == "" || p.Text == nil || p.Attachments == nil || !blobs.IsUUID(p.Key) {
 		return false
 	}
 	if p.Source != "text" && p.Source != "voice" || strings.TrimSpace(*p.Text) == "" && len(p.Attachments) == 0 {
@@ -97,7 +85,7 @@ func (a *adapter) send(ctx context.Context, p phoneSend) (json.RawMessage, error
 	if json.Unmarshal(raw, &sent) != nil || sent.ThreadID == "" || sent.MessageID == "" {
 		return nil, errors.New("invalid send receipt")
 	}
-	if err := a.cfg.Store.BindOutbox(a.ID, p.Space, p.Key, sent.ThreadID, canonicalID(sent.MessageID)); err != nil {
+	if err := a.cfg.Store.BindOutbox(a.ID, p.Space, p.Key, sent.ThreadID, blobs.CanonicalID(sent.MessageID)); err != nil {
 		return nil, err
 	}
 	for _, file := range files {
@@ -174,7 +162,7 @@ func (a *adapter) restore(ref threadRef, m object) error {
 	if json.Unmarshal(m["id"], &id) != nil || id == "" || json.Unmarshal(m["segments"], &parts) != nil || parts == nil {
 		return errors.New("invalid message")
 	}
-	sent, err := a.cfg.Store.OutboxFiles(a.ID, ref.Space, ref.Thread, canonicalID(id))
+	sent, err := a.cfg.Store.OutboxFiles(a.ID, ref.Space, ref.Thread, blobs.CanonicalID(id))
 	if err != nil {
 		return err
 	}

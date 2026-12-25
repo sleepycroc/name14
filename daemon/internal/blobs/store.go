@@ -83,7 +83,7 @@ func Open(db *sql.DB, dir string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("create blob tables: %w", err)
 	}
-	if _, err := db.Exec(lowercaseOutbox); err != nil {
+	if err := canonicalizeOutbox(db); err != nil {
 		return nil, fmt.Errorf("migrate outbox files: %w", err)
 	}
 	return &Store{db: db, root: root}, nil

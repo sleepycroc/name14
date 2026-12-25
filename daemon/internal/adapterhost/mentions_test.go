@@ -196,3 +196,30 @@ func TestRefreshesAroundTheReceiptAgree(t *testing.T) {
 		check(t, store.BindOutbox("dori-dock", "t", sendKey, "history", sendKey))
 	}
 }
+
+func TestReopeningKeepsTheOutboxOfAnOpaqueMessageID(t *testing.T) {
+	const id = "ABC-1234-ABCD-ABCD-ABCD-ABCDEF123456" // As long as a UUID, but not one.
+	f := setup(t)
+	store := f.cfg.Store
+	blob, err := store.Put(strings.NewReader("minutes from phone"), "minutes.txt", "text/plain")
+	check(t, err)
+	check(t, store.RecordOutbox("dori-dock", "t", sendKey, []blobs.OutboxFile{{Key: sendKey, SHA256: blob.SHA256, Name: blob.Name}}))
+	check(t, store.BindOutbox("dori-dock", "t", sendKey, "history", id))
+	check(t, store.MapSentFile("dori-dock", "t", "history", id, 0, blob.SHA256, blob.Name))
+	data, err := json.Marshal(map[string]any{"messages": []any{map[string]any{"id": id, "role": "owner", "segments": []any{
+		map[string]string{"type": "text", "text": "Compare\n0-minutes.txt"},
+	}}}})
+	check(t, err)
+	check(t, os.WriteFile(filepath.Join(f.cfg.Home, "incoming"), data, 0600))
+	file, err := json.Marshal(filePart{"file", blob})
+	check(t, err)
+	want := `"segments":[{"text":"Compare\n","type":"text"},` + string(file) + "]"
+	for opened := range 3 {
+		raw := f.call(t.Context(), `{"method":"threads.get","params":{"space":"t","thread":"history"}}`, 200)
+		if !strings.Contains(raw, want) {
+			t.Fatalf("after %d reopenings: got %s, want %s", opened, raw, want)
+		}
+		_, err := blobs.Open(f.cfg.Registry.DB(), filepath.Join(f.cfg.Home, "blobs"))
+		check(t, err)
+	}
+}
