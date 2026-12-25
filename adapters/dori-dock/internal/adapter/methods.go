@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/sleepycroc/name14/adapters/dori-dock/history"
 	"github.com/sleepycroc/name14/adapters/dori-dock/internal/chat"
 	"github.com/sleepycroc/name14/adapters/dori-dock/internal/dock"
 	"github.com/sleepycroc/name14/adapters/dori-dock/internal/stdio"
@@ -22,9 +24,10 @@ type listParams struct {
 }
 
 type getParams struct {
-	Space  string `json:"space"`
-	Thread string `json:"thread"`
-	Limit  *int   `json:"limit"`
+	Space  string  `json:"space"`
+	Thread string  `json:"thread"`
+	Limit  *int    `json:"limit"`
+	Before *string `json:"before"`
 }
 
 type sendParams struct {
@@ -52,6 +55,8 @@ type threadsResult struct {
 type historyResult struct {
 	Thread   chat.Thread    `json:"thread"`
 	Messages []chat.Message `json:"messages"`
+	HasMore  bool           `json:"hasMore"`
+	Before   *string        `json:"before"`
 }
 
 type sentResult struct {
@@ -146,15 +151,47 @@ func (a *adapter) getThread(ctx context.Context, params getParams) (any, error) 
 	if params.Space == "" || params.Thread == "" {
 		return nil, badRequest("space and thread are required")
 	}
-	history, err := a.client.Messages(ctx, params.Space, params.Thread, params.Limit)
+	page := dock.Page{Limit: params.Limit}
+	if params.Before != nil {
+		before, err := a.cursor(ctx, params.Space, params.Thread, *params.Before)
+		if err != nil {
+			return nil, err
+		}
+		page.Before = before
+	}
+	read, err := a.client.Messages(ctx, params.Space, params.Thread, page)
 	if err != nil {
 		return nil, err
 	}
-	messages, err := a.mapper.Messages(ctx, params.Space, history.Messages)
+	messages, err := a.mapper.Messages(ctx, params.Space, read.Messages)
 	if err != nil {
 		return nil, err
 	}
-	return historyResult{chat.Thread(history.Thread), messages}, nil
+	return historyResult{chat.Thread(read.Thread), messages, read.HasMore, read.NextBefore}, nil
+}
+
+// cursor returns dori-dock's ID of the message that a phone names in before.
+func (a *adapter) cursor(ctx context.Context, space, thread, before string) (string, error) {
+	switch {
+	case before == "":
+		return "", badRequest("before must not be empty")
+	case !history.IsReplaced(before):
+		return before, nil
+	}
+	all := math.MaxInt
+	read, err := a.client.Messages(ctx, space, thread, dock.Page{Limit: &all})
+	if err != nil {
+		return "", err
+	}
+	ids := make([]string, len(read.Messages))
+	for i, message := range read.Messages {
+		ids[i] = message.ID
+	}
+	id := history.OriginalID(before, ids)
+	if id == "" {
+		return "", &stdio.Error{Code: stdio.NotFound, Message: "no message " + before}
+	}
+	return id, nil
 }
 
 func (a *adapter) send(ctx context.Context, params sendParams) (any, error) {

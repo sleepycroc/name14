@@ -428,4 +428,60 @@ void main() {
     ]);
     expect(client.sends.single.params['attachmentNames'], <String>['보냄.txt']);
   });
+
+  testWidgets('the same file attached twice shows two chips, and removing one keeps the other', (
+    tester,
+  ) async {
+    final client = await FakeChatApiClient.create();
+    addTearDown(client.dispose);
+    PickedLocalFile copy(String name) => PickedLocalFile(
+      name: name,
+      bytes: Uint8List.fromList(<int>[1, 2, 3]),
+      mimeType: 'text/plain',
+    );
+    final picker = _FakeFilePicker()
+      ..filesToReturn = <PickedLocalFile>[copy('메모.txt'), copy('메모.txt')];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Composer(
+            space: 'work',
+            thread: 'th_99',
+            apiClient: client,
+            filePicker: picker,
+            speechInput: FakeSpeechInput(),
+            onSent: (_) {},
+          ),
+        ),
+      ),
+    );
+    Future<void> attach() async {
+      await tester.tap(find.byKey(const Key('composer_attach_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('composer_pick_file_option')));
+      await tester.pumpAndSettle();
+    }
+
+    await attach();
+    picker.filesToReturn = <PickedLocalFile>[copy('사본.txt')];
+    await attach();
+    expect(find.byType(InputChip), findsNWidgets(3));
+    expect(find.text('[파일1] 메모.txt'), findsOneWidget);
+    expect(find.text('[파일2] 메모.txt'), findsOneWidget);
+    expect(find.text('[파일3] 사본.txt'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('첨부 삭제').at(1));
+    await tester.pumpAndSettle();
+    expect(find.text('[파일1] 메모.txt'), findsOneWidget);
+    expect(find.text('[파일2] 사본.txt'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('composer_send_button')));
+    await tester.pumpAndSettle();
+    final sha = client.uploadedBlobs.first.sha256;
+    expect(client.sends.single.params['attachments'], <String>[sha, sha]);
+    expect(
+      client.sends.single.params['attachmentNames'],
+      <String>['메모.txt', '사본.txt'],
+    );
+  });
 }

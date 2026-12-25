@@ -19,7 +19,8 @@ const (
 )
 
 func messagesLine(messages string) string {
-	return `{"api":1,"messages":[` + messages + `],"thread":` + threadB + `}`
+	return `{"api":1,"attachmentsDirectory":"/Users/me/.dori-dock/work/attachments","hasMore":false,"messages":[` + messages +
+		`],"nextBefore":null,"thread":` + threadB + `}`
 }
 
 // fileMessage is an unmanaged file explicitly shared by Dori. Owner text

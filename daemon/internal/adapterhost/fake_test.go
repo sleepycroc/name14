@@ -16,7 +16,8 @@ func TestMain(m *testing.M) {
 			if strings.Join(os.Args[1:], " ") != "api messages --dori t --thread imports" {
 				os.Exit(1)
 			}
-			fmt.Printf(`{"api":1,"thread":{"id":"imports"},"messages":[{"role":"owner","segments":[{"type":"file","path":%q,"exists":true}]}]}`, filepath.Join(dir, "t", "attachments", "copy", "가.txt"))
+			attachments := filepath.Join(dir, "t", "attachments")
+			fmt.Printf(`{"api":1,"thread":{"id":"imports"},"attachmentsDirectory":%q,"messages":[{"id":"m","role":"owner","segments":[{"type":"file","path":%q,"exists":true,"managed":true}]}]}`, attachments, filepath.Join(attachments, "copy", "가.txt"))
 			os.Exit(0)
 		}
 		if err := fake(dir); err != nil {
@@ -101,11 +102,13 @@ func fake(dir string) error {
 			}
 			result = map[string]string{"messageId": "receipt", "threadId": "T", "status": "working"}
 		case "threads.get":
-			var p threadRef
+			var p getParams
 			if err := json.Unmarshal(f.Params, &p); err != nil {
 				return err
 			}
 			switch p.Thread {
+			case "paged":
+				result = map[string]any{"messages": []any{}, "hasMore": true, "before": p.Before}
 			case "denied":
 				pending = f.ID
 				if err := out.Encode(map[string]any{"id": "denied", "method": "blobs.importPath", "params": map[string]string{"path": filepath.Join(dir, "private.txt"), "callId": f.ID}}); err != nil {

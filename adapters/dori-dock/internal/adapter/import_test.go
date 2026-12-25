@@ -26,7 +26,7 @@ func TestOwnerUploadNeverImportsSameNamedTextReference(t *testing.T) {
 	fake.answer("send", `{"api":1,"messageId":"`+key+`","threadId":"4F0C2B9A","status":"working"}`)
 	fake.answer("messages", messagesLine(marshal(t, object{
 		"createdAt": "2026-12-25T00:00:00Z", "id": key, "role": "owner", "source": "text",
-		"segments": []object{{"type": "file", "path": other, "exists": true}}, "evidence": []string{},
+		"segments": []object{{"type": "file", "path": other, "exists": true, "managed": false}}, "evidence": []string{},
 	})))
 	h, _ := startAdapter(t, fake, adapter.DefaultTiming)
 	h.result("threads.send", object{"space": "work", "text": other, "source": "text", "attachmentPaths": []string{upload}, "idempotencyKey": key})
@@ -47,20 +47,17 @@ func TestOwnerTextNeverRequestsAnImport(t *testing.T) {
 	fake := newFakeDock(t)
 	// These are only strings in fake CLI output. Never open them in the test host.
 	dir := filepath.Join(home, "work", "attachments")
-	unindexed := filepath.Join(dir, "copy", "unlisted.txt")
-	if err := os.MkdirAll(filepath.Dir(unindexed), 0700); err != nil {
+	unmanaged := filepath.Join(dir, "copy", "loose.txt")
+	if err := os.MkdirAll(filepath.Dir(unmanaged), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(unindexed, []byte("not indexed"), 0600); err != nil {
+	if err := os.WriteFile(unmanaged, []byte("not managed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".index.jsonl"), []byte(marshal(t, object{"path": unindexed + ".other"})+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	paths := []string{"/etc/hosts", "~/.ssh/id_ed25519", proof, unindexed}
+	paths := []string{"/etc/hosts", "~/.ssh/id_ed25519", proof, unmanaged}
 	var parts []object
 	for _, path := range paths {
-		parts = append(parts, object{"type": "file", "path": path, "exists": true})
+		parts = append(parts, object{"type": "file", "path": path, "exists": true, "managed": false})
 	}
 	fake.answer("messages", messagesLine(marshal(t, object{
 		"createdAt": "2026-12-25T00:00:00Z", "id": key, "role": "owner", "source": "text",
@@ -77,5 +74,26 @@ func TestOwnerTextNeverRequestsAnImport(t *testing.T) {
 	checkStrings(t, got, paths)
 	requireJSON(t, got["messages"].([]any)[0].(object)["segments"], `[
 		{"type":"text","text":"hosts"},{"type":"text","text":"id_ed25519"},
-		{"type":"text","text":"synthetic.txt"},{"type":"text","text":"unlisted.txt"}]`)
+		{"type":"text","text":"synthetic.txt"},{"type":"text","text":"loose.txt"}]`)
+}
+
+func TestOwnerAttachmentIsSharedOnlyAsAManagedCopy(t *testing.T) {
+	copied := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(copied, []byte("attached on the Mac"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fake := newFakeDock(t)
+	fake.answer("messages", messagesLine(marshal(t, object{
+		"createdAt": "2026-12-25T00:00:00Z", "id": key, "role": "owner", "source": "text", "evidence": []string{},
+		"segments": []object{
+			{"type": "file", "path": copied, "exists": true, "managed": true, "name": "notes.txt"},
+			{"type": "file", "path": "/Users/me/.dori-dock/work/attachments/X/gone.txt", "exists": false, "managed": true, "name": "gone.txt"},
+		},
+	})))
+	h, _ := startAdapter(t, fake, adapter.DefaultTiming)
+	got := h.result("threads.get", object{"space": "work", "thread": "4F0C2B9A"})
+	blob, _ := storeFile(copied)
+	requireJSON(t, got["messages"].([]any)[0].(object)["segments"], marshal(t, []object{
+		{"type": "file", "blob": blob}, {"type": "missing_file", "name": "gone.txt"},
+	}))
 }

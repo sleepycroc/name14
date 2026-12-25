@@ -175,7 +175,7 @@ type threadPayload struct {
 // importFiles stores a changed thread's new files before anything can move or delete them.
 // A failure does not hold back the event: threads.get imports whatever is still missing.
 func (w *watches) importFiles(ctx context.Context, space, thread string) {
-	history, err := w.client.Messages(ctx, space, thread, nil)
+	history, err := w.client.Messages(ctx, space, thread, dock.Page{})
 	if err == nil {
 		ctx = context.WithValue(ctx, watchSource{}, watchSource{space, thread})
 		_, err = w.mapper.Messages(ctx, space, history.Messages)

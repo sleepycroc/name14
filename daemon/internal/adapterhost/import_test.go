@@ -35,26 +35,34 @@ func TestImportGrantsAreLocalToOneHistory(t *testing.T) {
 	check(t, os.MkdirAll(dir, 0700))
 	link := filepath.Join(dir, "redirect")
 	check(t, os.Symlink(owner, link))
-	unindexed := filepath.Join(dir, "unindexed.txt")
+	managed := filepath.Join(dir, "managed.txt")
+	loose := filepath.Join(dir, "loose.txt")
 	unreported := filepath.Join(dir, "unreported.txt")
-	check(t, os.WriteFile(unindexed, []byte("not indexed"), 0600))
-	check(t, os.WriteFile(unreported, []byte("not in thread"), 0600))
-	check(t, os.WriteFile(filepath.Join(dir, ".index.jsonl"), []byte(`{"path":"`+unreported+`"}`+"\n"+`{"path":"`+link+`"}`+"\n"), 0600))
+	for _, path := range []string{managed, loose, unreported} {
+		check(t, os.WriteFile(path, []byte(filepath.Base(path)), 0600))
+	}
+	file := func(path string, managed bool) map[string]any {
+		return map[string]any{"type": "file", "path": path, "exists": true, "managed": managed}
+	}
+	history := func(name, directory string, messages ...map[string]any) {
+		data, err := json.Marshal(map[string]any{"api": 1, "thread": map[string]string{"id": name}, "attachmentsDirectory": directory, "messages": messages})
+		check(t, err)
+		check(t, os.WriteFile(filepath.Join(home, name+".json"), data, 0600))
+	}
+	lane := map[string]any{"id": "2", "role": "lane", "evidence": []string{proof, loose}}
+	// The redirect is reported as a copy, as if it had replaced one just after the CLI looked.
+	history("T", dir, map[string]any{"id": "1", "role": "owner", "segments": []any{file(owner, false), file(loose, false), file(link, true), file(managed, true)}}, lane)
+	history("U", dir)
+	history("old", "", lane) // A dori-dock from before attachmentsDirectory.
 	bin := filepath.Join(home, "test-cli")
-	check(t, os.WriteFile(bin, []byte(`#!/bin/sh
-test "$1 $2 $3 $4 $5" = "api messages --dori t --thread" || exit 1
-case "$6" in
- T) printf '{"api":1,"thread":{"id":"T"},"messages":[{"role":"owner","segments":[{"type":"file","path":"%s","exists":true},{"type":"file","path":"%s","exists":true},{"type":"file","path":"%s","exists":true}]},{"role":"lane","evidence":["%s"]}]}' "$DORI_DOCK_HOME/owner" "$DORI_DOCK_HOME/t/attachments/unindexed.txt" "$DORI_DOCK_HOME/t/attachments/redirect" "$DORI_DOCK_HOME/proof" ;;
- U) printf '{"api":1,"thread":{"id":"U"},"messages":[]}' ;;
- *) exit 1 ;;
-esac
-`), 0700))
+	check(t, os.WriteFile(bin, []byte("#!/bin/sh\ntest \"$1 $2 $3 $4 $5\" = \"api messages --dori t --thread\" && cat \"$DORI_DOCK_HOME/$6.json\"\n"), 0700))
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	m := Manifest{App: App{"dori-dock", "chat@1"}, Env: map[string]string{"DORI_DOCK_HOME": home, "DORI_DOCK_BIN": bin}}
 	c := connection{manifest: m, pending: map[string]pendingCall{
 		"first": {access: m.scope(ctx, getParams{threadRef: threadRef{"t", "T"}})},
 		"other": {access: m.scope(ctx, getParams{threadRef: threadRef{"t", "U"}})},
+		"old":   {access: m.scope(ctx, getParams{threadRef: threadRef{"t", "old"}})},
 	}}
 	request := func(id, path string) frame {
 		data, err := json.Marshal(importParams{CallID: id, Path: path})
@@ -70,7 +78,10 @@ esac
 			t.Fatal(b)
 		}
 	}
-	for _, p := range []string{owner, link, unindexed, unreported, filepath.Join(home, "other", "attachments", "file")} {
+	if reply := request("first", managed); reply.Error != nil {
+		t.Fatal(reply.Error)
+	}
+	for _, p := range []string{owner, link, loose, unreported, filepath.Join(home, "other", "attachments", "file")} {
 		if request("first", p).Error == nil {
 			t.Error("unauthorized path accepted", p)
 		}
@@ -78,13 +89,37 @@ esac
 	if request("other", proof).Error == nil {
 		t.Fatal("allow-set shared between concurrent calls")
 	}
+	if request("old", proof).Error == nil {
+		t.Fatal("file shared without knowing dori-dock's own directory")
+	}
 	c.resolve(frame{ID: "first"})
 	if request("first", proof).Error == nil {
 		t.Fatal("allow-set survived reply")
 	}
 	var n int
 	check(t, f.cfg.Registry.DB().QueryRow("SELECT count(*) FROM blobs").Scan(&n))
-	if n != 1 {
+	if n != 2 {
 		t.Fatal("unexpected files stored", n)
+	}
+}
+
+func TestConfinedRequiresCanonicalPathAndLocalDestination(t *testing.T) {
+	dir := t.TempDir()
+	copyPath := filepath.Join(dir, "copy")
+	check(t, os.WriteFile(copyPath, []byte("local"), 0600))
+	if !confined(dir, copyPath) {
+		t.Fatal("regular copy refused")
+	}
+	outside := filepath.Join(t.TempDir(), "other")
+	check(t, os.WriteFile(outside, []byte("unshared"), 0600))
+	link := filepath.Join(dir, "link")
+	check(t, os.Symlink(outside, link))
+	for _, candidate := range []string{outside, link, dir + "/folder/../copy", dir + "-other/copy"} {
+		if within(dir, candidate) && candidate != link {
+			t.Errorf("accepted spelling %q", candidate)
+		}
+		if confined(dir, candidate) {
+			t.Errorf("accepted destination %q", candidate)
+		}
 	}
 }

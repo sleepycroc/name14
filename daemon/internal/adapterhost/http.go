@@ -67,6 +67,8 @@ type threadRef struct {
 type getParams struct {
 	threadRef
 	Limit *int `json:"limit,omitempty"`
+	// Before asks for the messages just before this one instead of the latest ones.
+	Before *string `json:"before,omitempty"`
 }
 type listParams struct {
 	Space  string `json:"space"`
@@ -96,7 +98,7 @@ func (a *adapter) route(ctx context.Context, req request) (json.RawMessage, erro
 		}
 	case "threads.get":
 		var p getParams
-		if parse(&p) && p.Space != "" && p.Thread != "" && (p.Limit == nil || *p.Limit > 0) {
+		if parse(&p) && p.Space != "" && p.Thread != "" && (p.Limit == nil || *p.Limit > 0) && (p.Before == nil || *p.Before != "") {
 			return a.get(ctx, p)
 		}
 	case "threads.send":

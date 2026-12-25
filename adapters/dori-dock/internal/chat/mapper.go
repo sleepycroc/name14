@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sleepycroc/name14/adapters/dori-dock/attachments"
+	"github.com/sleepycroc/name14/adapters/dori-dock/history"
 	"github.com/sleepycroc/name14/adapters/dori-dock/internal/dock"
 	"github.com/sleepycroc/name14/adapters/dori-dock/internal/stdio"
 )
@@ -38,7 +38,7 @@ func NewMapper(importFile Importer, log *slog.Logger) *Mapper {
 
 // Messages converts messages, importing the files they refer to.
 func (m *Mapper) Messages(ctx context.Context, space string, messages []dock.Message) ([]Message, error) {
-	share := attachments.SegmentPolicy(attachments.Directory(os.Getenv("DORI_DOCK_HOME"), os.Getenv("HOME"), space))
+	share := history.SegmentPolicy()
 	out := make([]Message, 0, len(messages))
 	for _, message := range messages {
 		local := message.Role == "dori" || message.Role == "lane"
@@ -49,7 +49,7 @@ func (m *Mapper) Messages(ctx context.Context, space string, messages []dock.Mes
 			Evidence: make([]Part, 0, len(message.Evidence)),
 		}
 		for _, segment := range message.Segments {
-			if segment.Type == dock.FileSegment && !share(message.Role, segment.Path) {
+			if segment.Type == dock.FileSegment && !share(message.Role, segment.Path, segment.Managed) {
 				mapped.Segments = append(mapped.Segments, newText(filepath.Base(segment.Path)))
 				continue
 			}

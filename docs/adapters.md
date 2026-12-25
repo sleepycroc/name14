@@ -65,6 +65,7 @@ chat@1 is a list of conversations that the owner can read and write.
 
 - A thread is `working`, `waiting` or `done`.
 - A message has a role (`owner`, `dori`, `lane`, `system`) and segments: `text`, `file` or `missing_file`.
+- `threads.get` returns the latest messages and, with `before`, the page before an earlier one.
 - Repeating a `threads.send` with the same `idempotencyKey` must not send twice.
 - Mac file paths must never reach the phone: import each file as a blob, and keep only the name of a
   missing one.

@@ -216,7 +216,7 @@ void main() {
 
       // Tap file evidence downloads to cache and opens like a file.
       final fileEvidenceFinder = find.byKey(
-        const Key('evidence_file_m_lane_$evidencePdfSha'),
+        const Key('evidence_file_m_lane_1'),
       );
       await tester.scrollUntilVisible(
         fileEvidenceFinder,
@@ -322,5 +322,46 @@ void main() {
     expect(find.text('[이미지2] report.png'), findsOneWidget);
     expect(find.textContaining('report.png'), findsNWidgets(3));
     expect(find.textContaining('파일 없음'), findsNothing);
+  });
+
+  testWidgets('equal evidence files and equal missing files each keep a row', (
+    tester,
+  ) async {
+    const missing = <String, dynamic>{'type': 'missing_file', 'name': 'a.log'};
+    const file = <String, dynamic>{
+      'type': 'file',
+      'blob': <String, dynamic>{
+        'sha256': evidencePdfSha,
+        'size': 4,
+        'name': 'proof.pdf',
+        'mime': 'application/pdf',
+      },
+    };
+    final client = await FakeChatApiClient.create(
+      messagesByThread: <String, List<Map<String, dynamic>>>{
+        'th_1': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'm_lane',
+            'role': 'lane',
+            'source': 'cli',
+            'createdAt': '2026-12-26T00:00:00Z',
+            'laneKey': null,
+            'segments': const <Map<String, dynamic>>[missing, missing],
+            'evidence': const <Map<String, dynamic>>[file, file],
+          },
+        ],
+      },
+    );
+    addTearDown(client.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ThreadScreen(apiClient: client, space: 'work', threadId: 'th_1'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('파일 없음 (a.log)'), findsNWidgets(2));
+    expect(find.text('proof.pdf'), findsNWidgets(2));
   });
 }

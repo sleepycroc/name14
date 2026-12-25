@@ -2,10 +2,9 @@ package chat
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"strings"
+
+	"github.com/sleepycroc/name14/adapters/dori-dock/history"
 )
 
 // Public walks the wire value, including fields added to chat@1 in the future.
@@ -35,11 +34,11 @@ func scrub(key string, value any) any {
 			v[i] = scrub(key, item)
 		}
 	case string:
-		// A lane claim ID embeds the original evidence, even after it moves.
-		// Never base identity on a basename or on whether a file still exists.
-		if (key == "id" || key == "messageId" || key == "threadId") && strings.Contains(v, "/") {
-			sum := sha256.Sum256([]byte(v))
-			return "opaque-" + hex.EncodeToString(sum[:16])
+		switch key {
+		case "id", "messageId", "threadId", "before":
+			if public := history.PublicID(v); public != v {
+				return public
+			}
 		}
 		return redact(v)
 	}

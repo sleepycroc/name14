@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:crypto/crypto.dart';
 import 'package:name14/core/api_client.dart';
 import 'package:name14/core/events.dart';
 import 'package:name14/core/identity.dart';
@@ -71,6 +73,9 @@ class FakeChatApiClient extends BridgeApiClient {
       calls.where((c) => c.method == 'threads.send');
 
   Object? nextSendError;
+
+  /// Holds or fails the next request for older messages.
+  Completer<void>? olderPageGate;
   Directory? tempCacheDir;
 
   static Future<FakeChatApiClient> create({
@@ -135,7 +140,7 @@ class FakeChatApiClient extends BridgeApiClient {
     return switch (method) {
       'spaces.list' => <String, dynamic>{'spaces': spaces},
       'threads.list' => _handleListThreads(params),
-      'threads.get' => _handleGetThread(params),
+      'threads.get' => await _handleGetThread(params),
       'threads.markSeen' => <String, dynamic>{},
       'threads.send' => _handleSend(params),
       _ => <String, dynamic>{},
@@ -158,7 +163,9 @@ class FakeChatApiClient extends BridgeApiClient {
     return <String, dynamic>{'threads': filtered};
   }
 
-  Map<String, dynamic> _handleGetThread(Map<String, dynamic> params) {
+  Future<Map<String, dynamic>> _handleGetThread(
+    Map<String, dynamic> params,
+  ) async {
     final space = params['space'] as String;
     final threadId = params['thread'] as String;
     final list = threadsBySpace[space] ?? const <Map<String, dynamic>>[];
@@ -180,7 +187,21 @@ class FakeChatApiClient extends BridgeApiClient {
     );
     final messages =
         messagesByThread[threadId] ?? const <Map<String, dynamic>>[];
-    return <String, dynamic>{'thread': thread, 'messages': messages};
+    final before = params['before'] as String?;
+    var end = messages.length;
+    if (before != null) {
+      final gate = olderPageGate;
+      olderPageGate = null;
+      await gate?.future;
+      end = messages.indexWhere((m) => m['id'] == before);
+    }
+    final start = max(0, end - (params['limit'] as int? ?? 200));
+    return <String, dynamic>{
+      'thread': thread,
+      'messages': messages.sublist(start, end),
+      'hasMore': start > 0,
+      'before': start > 0 ? messages[start]['id'] : null,
+    };
   }
 
   Map<String, dynamic> _handleSend(Map<String, dynamic> params) {
@@ -210,10 +231,8 @@ class FakeChatApiClient extends BridgeApiClient {
     required String filename,
     required String mimeType,
   }) async {
-    final index = uploadedBlobs.length + 1;
-    final sha = index.toString().padLeft(64, 'a');
     final blob = BlobMetadata(
-      sha256: sha,
+      sha256: sha256.convert(bytes).toString(),
       size: bytes.length,
       name: filename,
       mime: mimeType,

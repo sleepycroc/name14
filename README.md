@@ -28,7 +28,8 @@ Not yet proven on real hardware: push on an iPhone and on an Android phone
 - [Tailscale](https://tailscale.com) signed in on the Mac and on every phone, in the same tailnet.
   The daemon runs `/usr/local/bin/tailscale`; a copy that is only on your shell's `PATH` (for example
   under `/opt/homebrew`) is not visible to the LaunchAgent.
-- dori-dock with its `dori-dock api` commands.
+- dori-dock with its `dori-dock api` commands, new enough that `dori-dock api messages` accepts `--before`
+  and reports `attachmentsDirectory`. With an older one, files from the Mac are not shared with the phone.
 - To build: Go 1.27, Flutter 3.50.1, Xcode for iOS, and JDK 17 for Android.
 
 ## Install

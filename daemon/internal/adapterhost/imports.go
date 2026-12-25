@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"mime"
 	"net/url"
@@ -15,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sleepycroc/name14/adapters/dori-dock/attachments"
+	"github.com/sleepycroc/name14/adapters/dori-dock/history"
 	"github.com/sleepycroc/name14/daemon/internal/blobs"
 )
 
@@ -30,15 +31,23 @@ var errDenied = errors.New("file not authorized by thread history")
 // The active request, not the adapter's path or a phone-supplied role,
 // determines which history can grant access. Read it lazily once per get.
 type importScope struct {
-	ctx     context.Context
-	dir     string
-	allowed func() (map[string]bool, error)
+	ctx    context.Context
+	grants func() (grants, error)
+}
+
+// grants are the files that one page of a thread shares.
+type grants struct {
+	dir   string // where dori-dock keeps its copies of attachments
+	files map[string]bool
 }
 
 func (m Manifest) scope(ctx context.Context, p getParams) *importScope {
-	dir := attachments.Directory(m.env("DORI_DOCK_HOME"), m.env("HOME"), p.Space)
-	return &importScope{ctx: ctx, dir: dir, allowed: sync.OnceValues(func() (map[string]bool, error) {
-		return m.reported(ctx, p, dir)
+	return &importScope{ctx: ctx, grants: sync.OnceValues(func() (grants, error) {
+		reported, err := m.reported(ctx, p)
+		if err != nil && ctx.Err() == nil {
+			slog.WarnContext(ctx, "adapter.history", "app", m.ID, "error", err)
+		}
+		return reported, err
 	})}
 }
 
@@ -65,20 +74,40 @@ func (c *connection) importAllowed(ctx context.Context, store *blobs.Store, p im
 	default:
 		return blobs.Blob{}, errDenied
 	}
-	if scope == nil || scope.ctx.Err() != nil || scope.dir == "" {
+	if scope == nil || scope.ctx.Err() != nil {
 		return blobs.Blob{}, errDenied
 	}
-	allowed, err := scope.allowed()
-	if err != nil || !allowed[p.Path] || scope.ctx.Err() != nil || ctx.Err() != nil {
+	shared, err := scope.grants()
+	if err != nil || !shared.files[p.Path] || scope.ctx.Err() != nil || ctx.Err() != nil {
 		return blobs.Blob{}, errDenied
 	}
-	if rel, err := filepath.Rel(scope.dir, p.Path); err == nil && filepath.IsLocal(rel) {
-		if !attachments.Confined(scope.dir, p.Path) {
+	if within(shared.dir, p.Path) {
+		if !confined(shared.dir, p.Path) {
 			return blobs.Blob{}, errDenied
 		}
-		return importAttachment(store, scope.dir, rel)
+		return importAttachment(store, shared.dir, strings.TrimPrefix(p.Path, shared.dir+string(filepath.Separator)))
 	}
 	return store.ImportPath(p.Path)
+}
+
+// Check the original spelling before resolving anything: a path
+// cannot gain access by normalizing away parent components.
+func within(dir, path string) bool {
+	return filepath.IsAbs(dir) && strings.HasPrefix(path, dir+string(filepath.Separator)) && filepath.Clean(path) == path
+}
+
+// confined validates existing copies. importAttachment still opens through os.Root
+// so the check here is not relied on for confinement during the actual read.
+func confined(dir, path string) bool {
+	if !within(dir, path) {
+		return false
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	real, err := filepath.EvalSymlinks(path)
+	return err == nil && within(root, real)
 }
 
 func importAttachment(store *blobs.Store, dir, rel string) (blobs.Blob, error) {
@@ -106,18 +135,37 @@ func importAttachment(store *blobs.Store, dir, rel string) (blobs.Blob, error) {
 	return store.Put(file, blobs.CleanName(filepath.Base(rel)), mime.TypeByExtension(filepath.Ext(rel)))
 }
 
-type reportedMessage struct {
-	Role     string
-	Segments []struct {
-		Type, Path string
-		Exists     bool
+type reportedHistory struct {
+	API      int
+	Thread   struct{ ID string }
+	Messages []struct {
+		ID, Role string
+		Segments []struct {
+			Type, Path      string
+			Exists, Managed bool
+		}
+		Evidence      []string
+		EvidenceFiles []struct {
+			Path    string
+			Managed bool
+		}
 	}
-	Evidence []string
+	HasMore              bool
+	AttachmentsDirectory string
 }
 
-func (m Manifest) history(ctx context.Context, p getParams) ([]reportedMessage, error) {
+func (h reportedHistory) ids() []string {
+	ids := make([]string, len(h.Messages))
+	for i, msg := range h.Messages {
+		ids[i] = msg.ID
+	}
+	return ids
+}
+
+func (m Manifest) history(ctx context.Context, p getParams) (reportedHistory, error) {
+	var read reportedHistory
 	if m.ID != "dori-dock" {
-		return nil, errDenied
+		return read, errDenied
 	}
 	bin := m.env("DORI_DOCK_BIN")
 	if bin == "" {
@@ -130,6 +178,9 @@ func (m Manifest) history(ctx context.Context, p getParams) ([]reportedMessage, 
 	if p.Limit != nil {
 		args = append(args, "--limit", strconv.Itoa(*p.Limit))
 	}
+	if p.Before != nil {
+		args = append(args, "--before", *p.Before)
+	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = os.Environ()
@@ -138,58 +189,79 @@ func (m Manifest) history(ctx context.Context, p getParams) ([]reportedMessage, 
 	}
 	data, err := cmd.Output()
 	if err != nil {
-		return nil, err
+		return read, err
 	}
-	var history struct {
-		API      int
-		Thread   struct{ ID string }
-		Messages []reportedMessage
+	if json.Unmarshal(data, &read) != nil || read.API != 1 || read.Thread.ID != strings.TrimPrefix(p.Thread, "dock:") {
+		return read, errDenied
 	}
-	if json.Unmarshal(data, &history) != nil || history.API != 1 || history.Thread.ID != strings.TrimPrefix(p.Thread, "dock:") {
-		return nil, errDenied
+	if !filepath.IsAbs(read.AttachmentsDirectory) {
+		return read, errors.New("dori-dock is too old: it does not report its attachments directory")
 	}
-	return history.Messages, nil
+	return read, nil
 }
 
 // Obtain the allow-set directly from the local CLI. A stdio peer declaring
 // "role=dori" is not evidence that the local program reported a path.
-func (m Manifest) reported(ctx context.Context, p getParams, dir string) (map[string]bool, error) {
-	messages, err := m.history(ctx, p)
-	if err != nil {
-		return nil, err
-	}
-	limit := 200 // dori-dock api messages default
-	if p.Limit != nil {
-		limit = *p.Limit
-	}
-	// An owner mention may precede the requested page. Earlier messages
-	// supply context only; they cannot grant access to an off-page file.
-	if len(messages) == limit {
+func (m Manifest) reported(ctx context.Context, p getParams) (grants, error) {
+	whole := sync.OnceValues(func() (reportedHistory, error) {
 		all := math.MaxInt
-		messages, err = m.history(ctx, getParams{threadRef: p.threadRef, Limit: &all})
+		return m.history(ctx, getParams{threadRef: p.threadRef, Limit: &all})
+	})
+	if p.Before != nil && history.IsReplaced(*p.Before) {
+		thread, err := whole()
 		if err != nil {
-			return nil, err
+			return grants{}, err
+		}
+		id := history.OriginalID(*p.Before, thread.ids())
+		if id == "" {
+			return grants{}, errDenied
+		}
+		p.Before = &id
+	}
+	page, err := m.history(ctx, p)
+	if err != nil {
+		return grants{}, err
+	}
+	// An owner mention may precede the requested page. Other messages
+	// supply context only; they cannot grant access to an off-page file.
+	visible := map[string]bool{}
+	for _, id := range page.ids() {
+		visible[id] = true
+	}
+	thread := page
+	if page.HasMore {
+		if thread, err = whole(); err != nil {
+			return grants{}, err
 		}
 	}
-	allowed := map[string]bool{}
-	share := attachments.SegmentPolicy(dir)
-	for i, msg := range messages {
-		visible := i >= len(messages)-limit
+	shared := grants{page.AttachmentsDirectory, map[string]bool{}}
+	// Nothing in dori-dock's own directory is shared except the copies it vouches for.
+	grant := func(path string, managed bool) {
+		if managed || !within(shared.dir, path) {
+			shared.files[path] = true
+		}
+	}
+	share := history.SegmentPolicy()
+	for _, msg := range thread.Messages {
 		for _, s := range msg.Segments {
-			if s.Type == "file" && share(msg.Role, s.Path) && s.Exists && visible {
-				allowed[s.Path] = true
+			if s.Type == "file" && share(msg.Role, s.Path, s.Managed) && s.Exists && visible[msg.ID] {
+				grant(s.Path, s.Managed)
 			}
 		}
-		if !visible || (msg.Role != "dori" && msg.Role != "lane") {
+		if !visible[msg.ID] || (msg.Role != "dori" && msg.Role != "lane") {
 			continue
+		}
+		managed := map[string]bool{}
+		for _, file := range msg.EvidenceFiles {
+			managed[file.Path] = file.Managed
 		}
 		for _, item := range msg.Evidence {
 			if filepath.IsAbs(item) {
-				allowed[item] = true
+				grant(item, managed[item])
 			} else if u, err := url.Parse(item); err == nil && u.Scheme == "file" && (u.Host == "" || u.Host == "localhost") {
-				allowed[u.Path] = true
+				grant(u.Path, managed[u.Path])
 			}
 		}
 	}
-	return allowed, nil
+	return shared, nil
 }

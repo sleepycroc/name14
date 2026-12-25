@@ -1,5 +1,6 @@
 // allow: SIZE_OK — cohesive ThreadScreen owning live message updates, markSeen, attachment opening, and bottom composer
 import 'dart:async';
+import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -49,12 +50,23 @@ class ThreadScreen extends StatefulWidget {
 }
 
 class ThreadScreenState extends State<ThreadScreen> {
+  static const double _autoLoadExtent = 300;
+
   final ScrollController _scrollController = ScrollController();
+  final Key _latestPageKey = UniqueKey();
   StreamSubscription<BridgeEvent>? _eventsSub;
 
   String? _activeThreadId;
   ChatThread? _thread;
   List<ChatMessage> _messages = const <ChatMessage>[];
+
+  /// How many of [_messages] came from older pages. They grow upward from the
+  /// first message after them, so loading them does not move what is on screen.
+  int _olderCount = 0;
+  String? _olderCursor;
+  bool _loadingOlder = false;
+  String? _olderError;
+  bool _scrollAfterLoad = true;
   bool _loading = false;
   String? _errorMessage;
   int _revision = 0;
@@ -128,14 +140,17 @@ class ThreadScreenState extends State<ThreadScreen> {
       if (!mounted || rev != _revision) return;
       final detail = ChatThreadDetail.fromJson(res);
       final previousCount = _messages.length;
+      final following = _olderCount == 0 || _isNearBottom;
       setState(() {
         _thread = detail.thread;
-        _messages = detail.messages;
+        _showLatestPage(detail);
         _loading = false;
         _errorMessage = null;
       });
       widget.onMessagesChanged?.call(detail.messages);
-      if (detail.messages.length != previousCount) {
+      if (_scrollAfterLoad ||
+          following && _messages.length != previousCount) {
+        _scrollAfterLoad = false;
         _scrollToBottomSoon();
       }
       if (markSeen) {
@@ -162,6 +177,81 @@ class ThreadScreenState extends State<ThreadScreen> {
     }
   }
 
+  /// Replaces the messages that the latest page covers and keeps older ones.
+  void _showLatestPage(ChatThreadDetail latest) {
+    final covered = latest.messages.isEmpty
+        ? -1
+        : _messages.indexWhere((m) => m.id == latest.messages.first.id);
+    if (covered > 0) {
+      _messages = <ChatMessage>[
+        ..._messages.take(covered),
+        ...latest.messages,
+      ];
+      _olderCount = min(_olderCount, covered);
+      return;
+    }
+    // Nothing older is loaded, or a gap separates it from this page.
+    _messages = latest.messages;
+    _olderCount = 0;
+    _olderCursor = latest.olderCursor;
+    _olderError = null;
+  }
+
+  Future<void> _loadOlder() async {
+    final threadId = _activeThreadId;
+    final cursor = _olderCursor;
+    if (threadId == null || cursor == null || _loadingOlder) return;
+    setState(() {
+      _loadingOlder = true;
+      _olderError = null;
+    });
+    ChatThreadDetail? page;
+    String? error;
+    try {
+      page = ChatThreadDetail.fromJson(
+        await widget.apiClient.callApp(
+          doriDockAppId,
+          'threads.get',
+          <String, dynamic>{
+            'space': widget.space,
+            'thread': threadId,
+            'before': cursor,
+          },
+        ),
+      );
+    } on BridgeApiException catch (e) {
+      error = e.koreanMessage;
+    } on BridgeNetworkException catch (e) {
+      error = e.koreanMessage;
+    } on Object {
+      error = '이전 메시지를 불러오지 못했습니다.';
+    }
+    if (!mounted) return;
+    setState(() {
+      _loadingOlder = false;
+      // A refresh can have replaced the messages this page belongs before.
+      if (cursor != _olderCursor) return;
+      _olderError = error;
+      if (page == null) return;
+      _messages = <ChatMessage>[...page.messages, ..._messages];
+      _olderCount += page.messages.length;
+      _olderCursor = page.olderCursor;
+    });
+  }
+
+  bool _handleScroll(ScrollUpdateNotification notification) {
+    if (notification.depth == 0 &&
+        notification.metrics.extentBefore < _autoLoadExtent &&
+        _olderError == null) {
+      unawaited(_loadOlder());
+    }
+    return false;
+  }
+
+  bool get _isNearBottom =>
+      _scrollController.hasClients &&
+      _scrollController.position.extentAfter < _autoLoadExtent;
+
   Future<void> _markSeen(String threadId) async {
     try {
       await widget.apiClient.callApp(
@@ -180,8 +270,11 @@ class ThreadScreenState extends State<ThreadScreen> {
   void _scrollToBottomSoon() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) return;
-      final target = _scrollController.position.maxScrollExtent;
-      _scrollController.jumpTo(target);
+      final position = _scrollController.position;
+      if (position.pixels >= position.maxScrollExtent) return;
+      _scrollController.jumpTo(position.maxScrollExtent);
+      // The extent is an estimate until the last message is laid out.
+      _scrollToBottomSoon();
     });
   }
 
@@ -232,6 +325,7 @@ class ThreadScreenState extends State<ThreadScreen> {
         _activeThreadId = threadId;
       });
     }
+    _scrollAfterLoad = true;
     unawaited(_loadThread(silent: !wasNew, markSeen: true));
   }
 
@@ -376,25 +470,75 @@ class ThreadScreenState extends State<ThreadScreen> {
 
     return RefreshIndicator(
       onRefresh: () => _loadThread(markSeen: true),
-      child: ListView.separated(
-        controller: _scrollController,
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-        itemCount: _messages.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 14),
-        itemBuilder: (context, index) {
-          final msg = _messages[index];
-          final speakCallback = widget.onSpeakMessage;
-          return MessageRowWidget(
-            message: msg,
-            apiClient: widget.apiClient,
-            onOpenBlob: _handleOpenBlob,
-            onOpenUrl: _handleOpenUrl,
-            onSpeakReply: speakCallback != null
-                ? () => speakCallback(msg)
-                : null,
-            isSpeaking: widget.speakingMessageId == msg.id,
-          );
-        },
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: _handleScroll,
+        child: CustomScrollView(
+          controller: _scrollController,
+          center: _latestPageKey,
+          slivers: [
+            if (_olderCursor != null)
+              SliverToBoxAdapter(child: _buildOlderHeader(theme)),
+            // Slivers before the center lay out upward, nearest message first.
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverList.builder(
+                itemCount: _olderCount,
+                itemBuilder: (context, index) => Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: _buildMessage(_messages[_olderCount - 1 - index]),
+                ),
+              ),
+            ),
+            SliverPadding(
+              key: _latestPageKey,
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              sliver: SliverList.separated(
+                itemCount: _messages.length - _olderCount,
+                separatorBuilder: (_, _) => const SizedBox(height: 14),
+                itemBuilder: (context, index) =>
+                    _buildMessage(_messages[_olderCount + index]),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMessage(ChatMessage message) {
+    final speakCallback = widget.onSpeakMessage;
+    return MessageRowWidget(
+      message: message,
+      apiClient: widget.apiClient,
+      onOpenBlob: _handleOpenBlob,
+      onOpenUrl: _handleOpenUrl,
+      onSpeakReply: speakCallback != null ? () => speakCallback(message) : null,
+      isSpeaking: widget.speakingMessageId == message.id,
+    );
+  }
+
+  Widget _buildOlderHeader(ThemeData theme) {
+    final error = _olderError;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Column(
+        children: [
+          if (error != null)
+            Text(
+              error,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          TextButton(
+            key: const Key('thread_load_older_button'),
+            onPressed: _loadingOlder ? null : _loadOlder,
+            child: Text(
+              _loadingOlder ? '이전 메시지를 불러오는 중…' : '이전 메시지 불러오기',
+            ),
+          ),
+        ],
       ),
     );
   }
