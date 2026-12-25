@@ -220,14 +220,28 @@ build/name14-devclient devices
 build/name14 devices
 ```
 
-Stop the daemon and delete `/tmp/name14-qa` afterwards.
+Stop the daemon afterwards.
 
-`name14-fakepush` stands in for APNs and FCM and records every request. Point the `baseURL` fields of
-`push.json` (and `fcm.tokenURL`, at `<URL>/token`) at the URL it prints:
+`name14-fakepush` stands in for APNs and FCM and records every request. In a third terminal, in the repository
+root, start it first:
 
 ```sh
 build/name14-fakepush --addr 127.0.0.1:7415 --record /tmp/name14-pushes.jsonl --cert-out /tmp/name14-fakepush.pem
 ```
+
+Write `/tmp/name14-qa/push.json` as in [Push notifications](#push-notifications), with the `baseURL` fields
+(and `fcm.tokenURL`, at `<URL>/token`) set to the URL it prints. The key files must exist, but locally generated
+keys are enough. Then restart the QA daemon so that it trusts the fake's certificate; it honors
+`NAME14_DEV_PUSH_CA` only together with `NAME14_DEV=1`:
+
+```sh
+export NAME14_HOME=/tmp/name14-qa NAME14_DEV=1 NAME14_DEV_PUSH_CA=/tmp/name14-fakepush.pem
+build/name14d --dev-loopback-only --port 17414
+```
+
+The daemon pushes when an adapter reports a finished thread, to the tokens that devices registered
+(`POST /v1/dev/push-token` registers a [synthetic one](proto/README.md#development-only-routes)).
+Delete `/tmp/name14-qa` when you are done.
 
 ## Owner steps
 

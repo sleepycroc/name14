@@ -62,10 +62,21 @@ Revoking a device, from the Mac, from a phone or by expiry, immediately rejects 
 WebSockets with code 4401, deletes its push tokens and push key and tells the other devices.
 A revoked device cannot come back; it has to pair again as a new one.
 
-A phone that erases its registration while the Mac is unreachable stays paired on the Mac until it can tell it.
-The app keeps the old device ID, addresses, certificate fingerprint and signing key in the phone's secure storage
-for this only. It tries again when it starts, returns to the foreground or gets a network connection, and at least
-every 5 minutes while it is open. It deletes the entry once the Mac confirms.
+When disconnecting fails because the Mac cannot be told, the app offers to erase the registration on the phone
+only. If you choose that, it first queues a revoke: it keeps the old device ID, addresses, certificate fingerprint
+and signing key in the phone's secure storage for this only. The phone then stays paired on the Mac until it can
+tell it. It tries again when it starts, returns to the foreground or gets a network connection, and on a timer while
+it is open, waiting 30 seconds at first and at most 5 minutes between tries. It deletes the entry once the Mac
+confirms.
+
+Queueing can fail, for example when secure storage cannot be written. The erase still succeeds, the app warns that
+it cannot tell the Mac, and nothing is retried. Revoke that phone on the Mac yourself. Do the same whenever a phone
+is lost or wiped:
+
+```text
+name14 devices
+name14 devices revoke <id-or-prefix>
+```
 
 Until then that Mac may still send pushes. The phone can no longer decrypt them and does not show them. On iOS a
 silent notice remains when the app is not open. If the app's notification extension fails to run or takes longer than
