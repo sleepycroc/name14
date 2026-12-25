@@ -5,8 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../core/chat_models.dart';
-import '../../core/composer_stub.dart';
 import '../../core/events.dart';
+import '../composer/composer.dart';
 import 'thread_widgets.dart';
 
 typedef OpenThreadCallback =

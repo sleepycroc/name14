@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
 import 'core/api_client.dart';
+import 'core/demo_mode.dart';
 import 'core/identity.dart';
 import 'core/settings_store.dart';
 
@@ -47,13 +48,29 @@ String? _resolveInitialRouteOverride(List<String> args) {
   return null;
 }
 
+BridgeApiClient _createApiClient(SharedPreferences prefs) {
+  final settingsStore = AppSettingsStore(prefs);
+  BridgeApiClient? demoClient;
+  assert(() {
+    if (isDebugDemoEnabled) {
+      demoClient = DemoBridgeApiClient(
+        secureStore: InMemorySecureStore(),
+        settingsStore: settingsStore,
+      );
+    }
+    return true;
+  }());
+  return demoClient ??
+      BridgeApiClient(
+        secureStore: const FlutterKeyValueSecureStore(),
+        settingsStore: settingsStore,
+      );
+}
+
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
-  final apiClient = BridgeApiClient(
-    secureStore: const FlutterKeyValueSecureStore(),
-    settingsStore: AppSettingsStore(prefs),
-  );
+  final apiClient = _createApiClient(prefs);
   await apiClient.initialize();
 
   runApp(

@@ -1,11 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'core/api_client.dart';
+import 'core/demo_mode.dart';
 import 'features/devices/devices_screen.dart';
 import 'features/pairing/pairing_screen.dart';
 import 'features/settings/settings_screen.dart';
-import 'features/thread/thread_screen.dart';
 import 'features/threads/threads_screen.dart';
+import 'features/voice/voice_thread_session_screen.dart';
 
 class Name14App extends StatefulWidget {
   const Name14App({
@@ -21,6 +22,9 @@ class Name14App extends StatefulWidget {
   static const String routePairing = '/pairing';
   static const String routeDevices = '/devices';
   static const String routeSettings = '/settings';
+  static const String routeDemoThread = '/demo/thread';
+  static const String routeDemoComposer = '/demo/composer';
+  static const String routeDemoVoice = '/demo/voice';
 
   @override
   State<Name14App> createState() => _Name14AppState();
@@ -124,7 +128,7 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
   }) {
     return Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => ThreadScreen(
+        builder: (_) => VoiceThreadSessionScreen(
           apiClient: widget.apiClient,
           space: space,
           spaceName: spaceName,
@@ -135,9 +139,50 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
     );
   }
 
+  Widget? _buildDebugDemoOverride(String? override) {
+    Widget? screen;
+    assert(() {
+      if (!isDebugDemoEnabled || override == null) return true;
+      if (override == Name14App.routeDemoThread) {
+        screen = VoiceThreadSessionScreen(
+          apiClient: widget.apiClient,
+          space: 'work',
+          spaceName: '업무 Dori',
+          threadId: '4F0C2B9A',
+          initialTitle: '로그인 버그 수정',
+        );
+      } else if (override == Name14App.routeDemoComposer) {
+        screen = VoiceThreadSessionScreen(
+          apiClient: widget.apiClient,
+          space: 'work',
+          spaceName: '업무 Dori',
+          threadId: null,
+          initialAttachments: const [DemoBridgeApiClient.sampleDraftBlob],
+        );
+      } else if (override == Name14App.routeDemoVoice) {
+        screen = VoiceThreadSessionScreen(
+          apiClient: widget.apiClient,
+          space: 'work',
+          spaceName: '업무 Dori',
+          threadId: '4F0C2B9A',
+          initialTitle: '로그인 버그 수정',
+          speechInput: DemoSpeechInput(),
+          speechOutput: const DemoSpeechOutput(),
+          autoStartVoiceConversation: true,
+        );
+      }
+      return true;
+    }());
+    return screen;
+  }
+
   Widget _buildRootScreen() {
     if (widget.apiClient.cleanupPending) return _storageRetry();
     final override = widget.initialRouteOverride;
+    final demoScreen = _buildDebugDemoOverride(override);
+    if (demoScreen != null) {
+      return demoScreen;
+    }
     if (override == Name14App.routeSettings) {
       return SettingsScreen(apiClient: widget.apiClient);
     }
@@ -164,6 +209,13 @@ class _Name14AppState extends State<Name14App> with WidgetsBindingObserver {
   }
 
   Route<dynamic> _onGenerateRoute(RouteSettings settings) {
+    final demoRoute = _buildDebugDemoOverride(settings.name);
+    if (demoRoute != null) {
+      return MaterialPageRoute<void>(
+        settings: settings,
+        builder: (_) => demoRoute,
+      );
+    }
     return switch (settings.name) {
       Name14App.routeDevices => MaterialPageRoute<void>(
         settings: settings,

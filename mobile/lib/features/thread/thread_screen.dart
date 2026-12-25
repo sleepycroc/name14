@@ -5,9 +5,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../core/chat_models.dart';
-import '../../core/composer_stub.dart';
 import '../../core/events.dart';
 import '../../core/pairing_state.dart';
+import '../composer/composer.dart';
 import '../threads/thread_widgets.dart';
 import 'attachment_opener.dart';
 import 'message_widgets.dart';
@@ -290,6 +290,7 @@ class ThreadScreenState extends State<ThreadScreen> {
                 space: widget.space,
                 thread: _activeThreadId,
                 onSent: _handleSent,
+                apiClient: widget.apiClient,
               ),
           ],
         ),
