@@ -24,7 +24,7 @@ const (
 
 type sharingFixture struct {
 	pairedHistory
-	bin, home, path, digest string
+	bin, home, dock, path, digest string
 }
 
 func newSharingFixture(t *testing.T, name string) sharingFixture {
@@ -36,18 +36,18 @@ func newSharingFixture(t *testing.T, name string) sharingFixture {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
 	home := t.TempDir()
-	dockSettings(t, home)
+	dock := dockSettings(t, home)
 	path := filepath.Join(t.TempDir(), name)
 	check(t, os.MkdirAll(filepath.Dir(path), 0700))
 	data := []byte("synthetic private fixture: " + name)
 	check(t, os.WriteFile(path, data, 0600))
-	return sharingFixture{mountHistory(t, ctx, home), bin, home, path, fmt.Sprintf("%x", sha256.Sum256(data))}
+	return sharingFixture{mountHistory(t, ctx, home), bin, home, dock, path, fmt.Sprintf("%x", sha256.Sum256(data))}
 }
 
-func (f sharingFixture) send(t *testing.T) {
+func (f sharingFixture) send(t *testing.T, text string) {
 	t.Helper()
 	data, err := json.Marshal(fields{"method": "threads.send", "params": fields{
-		"space": "t", "source": "text", "text": f.path, "attachments": []string{}, "idempotencyKey": sharingID,
+		"space": "t", "source": "text", "text": text, "attachments": []string{}, "idempotencyKey": sharingID,
 	}})
 	check(t, err)
 	w := f.request("POST", chatRoute, string(data))
@@ -123,7 +123,7 @@ func TestRealDoriDockOwnerTextStaysPrivate(t *testing.T) {
 	for _, name := range []string{"etc/hosts", ".ssh/id_ed25519"} {
 		t.Run(name, func(t *testing.T) {
 			f := newSharingFixture(t, name)
-			f.send(t)
+			f.send(t, f.path)
 			f.checkHistory(t, f.get(10), "owner")
 			f.checkPrivate(t)
 		})
@@ -132,7 +132,7 @@ func TestRealDoriDockOwnerTextStaysPrivate(t *testing.T) {
 
 func TestRealDoriDockQuotedOwnerPathStaysPrivate(t *testing.T) {
 	f := newSharingFixture(t, "owner-only.txt")
-	f.send(t)
+	f.send(t, f.path)
 	out, err := exec.CommandContext(f.ctx, f.bin, "reply", "--dori", "t", "--thread", sharingID, "--text", `You mentioned "`+f.path+`"`).CombinedOutput()
 	if err != nil {
 		t.Fatalf("reply: %v %s", err, out)
@@ -149,7 +149,7 @@ func TestRealDoriDockOwnerTextDuringWatchRefresh(t *testing.T) {
 	_, cursor, err := db.Bounds(f.ctx)
 	check(t, err)
 	wake := db.Changes()
-	f.send(t)
+	f.send(t, f.path)
 	var reads [8]*httptest.ResponseRecorder
 	var group sync.WaitGroup
 	for i := range reads {
