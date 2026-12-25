@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
@@ -25,6 +26,8 @@ type sendFields struct {
 type phoneSend struct {
 	sendFields
 	Attachments []string `json:"attachments"`
+	// Names holds each attachment's name in this message. Without it, attachments get their stored names.
+	Names []string `json:"attachmentNames"`
 }
 type adapterSend struct {
 	sendFields
@@ -48,7 +51,11 @@ func (p phoneSend) valid() bool {
 			return false
 		}
 	}
-	return true
+	if p.Names == nil {
+		return true
+	}
+	return len(p.Names) == len(p.Attachments) &&
+		!slices.ContainsFunc(p.Names, func(name string) bool { return !blobs.ValidName(name) })
 }
 
 func (a *adapter) send(ctx context.Context, p phoneSend) (json.RawMessage, error) {
@@ -59,7 +66,11 @@ func (a *adapter) send(ctx context.Context, p phoneSend) (json.RawMessage, error
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		file, path, err := a.materialize(dir, i, sha)
+		name := ""
+		if p.Names != nil {
+			name = p.Names[i]
+		}
+		file, path, err := a.materialize(dir, i, sha, name)
 		if err != nil {
 			return nil, err
 		}
@@ -74,7 +85,7 @@ func (a *adapter) send(ctx context.Context, p phoneSend) (json.RawMessage, error
 		return nil, errors.New("invalid send receipt")
 	}
 	for i, b := range files {
-		if err := a.cfg.Store.MapMessageFile(a.ID, p.Space, sent.ThreadID, sent.MessageID, i, b.SHA256, b.Name); err != nil {
+		if err := a.cfg.Store.MapSentFile(a.ID, p.Space, sent.ThreadID, sent.MessageID, i, b.SHA256, b.Name); err != nil {
 			return nil, err
 		}
 	}
@@ -83,13 +94,17 @@ func (a *adapter) send(ctx context.Context, p phoneSend) (json.RawMessage, error
 
 // Publish a complete copy atomically: concurrent retries must never read a
 // partial file, and changes in the outbox must not mutate the durable blob.
-func (a *adapter) materialize(dir string, i int, sha string) (blobs.Blob, string, error) {
+// Without a name, the copy gets the stored one.
+func (a *adapter) materialize(dir string, i int, sha, name string) (blobs.Blob, string, error) {
 	b, src, err := a.cfg.Store.Get(sha)
 	if err != nil {
 		return b, "", err
 	}
 	defer src.Close()
-	b.Name = norm.NFC.String(b.Name)
+	if name == "" {
+		name = blobs.CleanName(b.Name)
+	}
+	b.Name = norm.NFC.String(name)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return b, "", err
 	}

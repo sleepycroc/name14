@@ -48,19 +48,21 @@ func TestPutThenGetReturnsTheSameContent(t *testing.T) {
 	assertFiles(t, dir, filepath.Join("sha256", want.SHA256[:2], want.SHA256))
 }
 
-func TestConcurrentIdenticalPutsShareOneFileAndName(t *testing.T) {
+func TestConcurrentIdenticalPutsShareOneFileButKeepTheirNames(t *testing.T) {
 	store, dir := openStore(t)
 	first, err := store.Put(strings.NewReader("same"), "first.txt", "text/plain")
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	second := first
+	second.Name = "second.bin"
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
 			again, err := store.Put(strings.NewReader("same"), "second.bin", "application/pdf")
-			if err != nil || again != first {
-				t.Errorf("Put = %+v, %v, want %+v", again, err, first)
+			if err != nil || again != second {
+				t.Errorf("Put = %+v, %v, want %+v", again, err, second)
 			}
 		})
 	}
@@ -128,6 +130,20 @@ func TestImportPathCopiesTheFile(t *testing.T) {
 		t.Fatalf("Get after the source is gone: %v", err)
 	}
 	file.Close()
+}
+
+func TestImportPathReplacesCharactersNamesCannotContain(t *testing.T) {
+	store, _ := openStore(t)
+	source := filepath.Join(t.TempDir(), "a\\b\n.txt")
+	if err := os.WriteFile(source, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	blob, err := store.ImportPath(source)
+
+	if err != nil || blob.Name != "a_b_.txt" {
+		t.Errorf("ImportPath = %+v, %v", blob, err)
+	}
 }
 
 func TestImportPathRejectsWhatIsNotAFile(t *testing.T) {

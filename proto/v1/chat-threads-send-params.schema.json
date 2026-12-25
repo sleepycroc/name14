@@ -26,6 +26,13 @@
         "$ref": "common.schema.json#/$defs/sha256"
       }
     },
+    "attachmentNames": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[^/\\\\\u0000-\u001f\u007f-\u009f]+$"
+      }
+    },
     "idempotencyKey": {
       "type": "string",
       "format": "uuid"
