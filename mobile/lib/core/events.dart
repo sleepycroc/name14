@@ -75,7 +75,7 @@ class EventsConnection {
     required this.refreshDevices,
     required this.resolveEndpoint,
     required this.onUnpaired,
-    this.onConnected,
+    this.onReachable,
     this.onConnectFailed,
     Stream<List<ConnectivityResult>>? connectivityStream,
     WebSocketChannelFactory? channelFactory,
@@ -101,7 +101,10 @@ class EventsConnection {
   final Future<void> Function() refreshDevices;
   final Future<EventsEndpoint?> Function(int sinceSeq) resolveEndpoint;
   final Future<void> Function() onUnpaired;
-  final void Function()? onConnected;
+
+  /// Called on every sign that the Mac can be reached: a socket handshake, a
+  /// received event, or the phone coming online while the socket survived.
+  final void Function()? onReachable;
   final void Function()? onConnectFailed;
   late final Stream<List<ConnectivityResult>>? _connectivityStream;
   final WebSocketChannelFactory _channelFactory;
@@ -138,6 +141,7 @@ class EventsConnection {
         final hasNetwork = results.any((r) => r != ConnectivityResult.none);
         if (hasNetwork) {
           reconnectNow();
+          onReachable?.call();
         }
       });
     }
@@ -239,7 +243,7 @@ class EventsConnection {
             },
             cancelOnError: true,
           );
-      onConnected?.call();
+      onReachable?.call();
     } on Object {
       _connecting = false;
       onConnectFailed?.call();
@@ -288,6 +292,7 @@ class EventsConnection {
     if (!_controller.isClosed) {
       _controller.add(event);
     }
+    onReachable?.call();
   }
 
   Future<void> _handleDisconnect(WebSocketChannel disconnected) async {

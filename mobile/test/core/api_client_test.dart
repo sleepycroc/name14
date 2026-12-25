@@ -12,6 +12,7 @@ import 'package:name14/core/identity.dart';
 import 'package:name14/core/pairing_link.dart';
 import 'package:name14/core/pairing_state.dart';
 import 'package:name14/core/settings_store.dart';
+import 'package:name14/features/composer/pending_send.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/faulty_storage.dart';
@@ -39,6 +40,8 @@ class _FakeBridgeDaemon {
   bool failRefresh = false;
   Map<String, dynamic>? lastPairBody;
   Map<String, dynamic>? lastAppCallBody;
+  bool dropSends = false;
+  final List<Object?> sendParams = <Object?>[];
   Map<String, dynamic>? lastPushTokenBody;
   Map<String, dynamic>? lastDevPushTokenBody;
   final Map<String, List<int>> blobs = <String, List<int>>{};
@@ -169,6 +172,19 @@ class _FakeBridgeDaemon {
     if (req.method == 'POST' && path == '/v1/apps/dori-dock/call') {
       final raw = await utf8.decoder.bind(req).join();
       lastAppCallBody = jsonDecode(raw) as Map<String, dynamic>;
+      if (lastAppCallBody!['method'] == 'threads.send') {
+        sendParams.add(lastAppCallBody!['params']);
+        if (dropSends) {
+          (await req.response.detachSocket(writeHeaders: false)).destroy();
+          return;
+        }
+        _writeJson(req, 200, <String, dynamic>{
+          'threadId': 'th_1',
+          'messageId': 'm_1',
+          'status': 'working',
+        });
+        return;
+      }
       _writeJson(req, 200, <String, dynamic>{
         'spaces': <Map<String, dynamic>>[
           <String, dynamic>{'id': 'work', 'name': 'Work', 'selected': true},
@@ -249,6 +265,7 @@ void main() {
     required KeyValueSecureStore secureStore,
     bool rejectMarkers = false,
     List<Duration>? backoff,
+    Stream<List<ConnectivityResult>> connectivity = const Stream.empty(),
   }) async {
     final prefs = await SharedPreferences.getInstance();
     return BridgeApiClient(
@@ -257,7 +274,7 @@ void main() {
           ? _RejectMarkers(prefs)
           : AppSettingsStore(prefs),
       cacheCleaner: DirectoryCacheCleaner(cacheTempDir),
-      connectivityStream: const Stream<List<ConnectivityResult>>.empty(),
+      connectivityStream: connectivity,
       eventsBackoffSchedule:
           backoff ?? const <Duration>[Duration(milliseconds: 40)],
     );
@@ -728,6 +745,100 @@ void main() {
     );
   }
 
+  group('a send that failed while the events socket stayed up', () {
+    late StreamController<List<ConnectivityResult>> connectivity;
+    late BridgeApiClient client;
+    late StreamIterator<BridgeEvent> events;
+    late PendingSend pending;
+    var seq = 0;
+
+    Future<void> deliverEvent() async {
+      seq += 1;
+      daemon.activeSockets.single.add(
+        jsonEncode(<String, dynamic>{
+          'seq': seq,
+          'type': 'thread.changed',
+          'app': 'dori-dock',
+          'space': 'work',
+          'payload': const <String, dynamic>{},
+        }),
+      );
+      await events.moveNext().timeout(const Duration(seconds: 5));
+    }
+
+    setUp(() async {
+      seq = 0;
+      connectivity = StreamController<List<ConnectivityResult>>.broadcast();
+      addTearDown(connectivity.close);
+      client = await createClient(
+        secureStore: InMemorySecureStore(),
+        connectivity: connectivity.stream,
+      );
+      addTearDown(client.dispose);
+      events = StreamIterator<BridgeEvent>(client.events);
+      addTearDown(events.cancel);
+      final connected = client.connectionRestored.first;
+      await client.pair(
+        PairSubmission(
+          link: PairingLink.parse(
+            'name14://pair?v=1&h=127.0.0.1&p=${daemon.port}'
+            '&fp=${daemon.cert.fingerprintHex}&c=$validCode&n=Mac',
+          ),
+          deviceName: 'Phone',
+          platform: 'ios',
+          retention: RetentionPolicy.forever,
+        ),
+      );
+      await connected.timeout(const Duration(seconds: 5));
+
+      connectivity.add(<ConnectivityResult>[ConnectivityResult.none]);
+      daemon.dropSends = true;
+      pending = PendingSend.toThread(
+        apiClient: client,
+        space: 'work',
+        thread: 'th_1',
+        text: '끊겨도 한 번만',
+        source: 'text',
+        idempotencyKey: 'key-1',
+      );
+      addTearDown(pending.cancel);
+      final waiting = Completer<void>();
+      pending.addListener(() {
+        if (pending.waiting && !waiting.isCompleted) waiting.complete();
+      });
+      await waiting.future.timeout(const Duration(seconds: 5));
+      daemon.dropSends = false;
+      expect(daemon.sendParams, hasLength(1));
+    });
+
+    final recoveries = <String, Future<void> Function()>{
+      'the phone comes online and a live event arrives': () async {
+        connectivity.add(<ConnectivityResult>[ConnectivityResult.wifi]);
+        await deliverEvent();
+      },
+      'only the phone comes online': () async =>
+          connectivity.add(<ConnectivityResult>[ConnectivityResult.wifi]),
+      'only a live event arrives': deliverEvent,
+      'only another request is answered': () async => client.listDevices(),
+    };
+    for (final MapEntry(key: name, value: recover) in recoveries.entries) {
+      test('is resent exactly once with the same key when $name', () async {
+        await recover();
+        await pending.result.timeout(const Duration(seconds: 5));
+
+        // Later signs of the same recovery send nothing more.
+        connectivity.add(<ConnectivityResult>[ConnectivityResult.wifi]);
+        await deliverEvent();
+        await client.listDevices();
+
+        expect(daemon.sendParams, hasLength(2));
+        expect(daemon.sendParams.last, daemon.sendParams.first);
+        expect((daemon.sendParams.last! as Map)['idempotencyKey'], 'key-1');
+        expect(daemon.seenEventSinceValues, hasLength(1));
+      });
+    }
+  });
+
   test('events WebSocket persists since, reconnects with updated seq, and treats close 4401 as Unpaired', () async {
     final secureStore = InMemorySecureStore();
     final client = await createClient(secureStore: secureStore);
@@ -741,9 +852,7 @@ void main() {
     final received = <BridgeEvent>[];
     final sub = client.events.listen(received.add);
     addTearDown(sub.cancel);
-    final connections = StreamIterator<void>(client.connectionRestored);
-    addTearDown(connections.cancel);
-    final firstConnection = connections.moveNext();
+    final firstConnection = client.connectionRestored.first;
 
     await client.pair(
       PairSubmission(
@@ -754,10 +863,7 @@ void main() {
       ),
       connectEvents: true,
     );
-    expect(
-      await firstConnection.timeout(const Duration(seconds: 5)),
-      isTrue,
-    );
+    await firstConnection.timeout(const Duration(seconds: 5));
 
     // Wait for first WebSocket connection.
     await _waitFor(() => daemon.activeSockets.length == 1);
@@ -777,7 +883,7 @@ void main() {
     expect(client.settingsStore.loadLastEventSeq('dev_test_01'), 12);
 
     // Normal close triggers reconnect with since=12 and announces it.
-    final reconnection = connections.moveNext();
+    final reconnection = client.connectionRestored.first;
     await daemon.activeSockets.first.close(1001, 'restart');
     await _waitFor(
       () =>
@@ -785,10 +891,7 @@ void main() {
           daemon.activeSockets.length == 1,
     );
     expect(daemon.seenEventSinceValues.last, 12);
-    expect(
-      await reconnection.timeout(const Duration(seconds: 5)),
-      isTrue,
-    );
+    await reconnection.timeout(const Duration(seconds: 5));
 
     // Close code 4401 transitions client to Unpaired and wipes keys.
     await daemon.activeSockets.first.close(

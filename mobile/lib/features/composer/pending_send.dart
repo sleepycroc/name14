@@ -6,7 +6,8 @@ import '../../core/api_client.dart';
 import '../../core/chat_models.dart';
 
 /// One logical message delivery. A connection failure keeps it waiting and
-/// each restored connection resends it at most once, with an unchanged payload.
+/// each sign that the Mac is reachable again resends it at most once, with an
+/// unchanged payload.
 /// Any other failure ends it.
 class PendingSend extends ChangeNotifier {
   PendingSend({
