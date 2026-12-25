@@ -75,6 +75,7 @@ class EventsConnection {
     required this.refreshDevices,
     required this.resolveEndpoint,
     required this.onUnpaired,
+    this.onConnected,
     this.onConnectFailed,
     Stream<List<ConnectivityResult>>? connectivityStream,
     WebSocketChannelFactory? channelFactory,
@@ -100,6 +101,7 @@ class EventsConnection {
   final Future<void> Function() refreshDevices;
   final Future<EventsEndpoint?> Function(int sinceSeq) resolveEndpoint;
   final Future<void> Function() onUnpaired;
+  final void Function()? onConnected;
   final void Function()? onConnectFailed;
   late final Stream<List<ConnectivityResult>>? _connectivityStream;
   final WebSocketChannelFactory _channelFactory;
@@ -237,6 +239,7 @@ class EventsConnection {
             },
             cancelOnError: true,
           );
+      onConnected?.call();
     } on Object {
       _connecting = false;
       onConnectFailed?.call();

@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../../core/chat_models.dart';
+import '../composer/pending_send.dart';
 import 'speech_engine.dart';
 
 enum VoiceConversationPhase {
@@ -13,6 +14,7 @@ enum VoiceConversationPhase {
   countdown,
   review,
   sending,
+  waitingForConnection,
   thinking,
   speaking,
 }
@@ -25,7 +27,7 @@ enum VoiceStopReason {
 }
 
 typedef VoiceSendCallback =
-    Future<ChatSendResult> Function({
+    PendingSend Function({
       required String text,
       required String? threadId,
       required String idempotencyKey,
@@ -50,11 +52,12 @@ class VoiceConversationController extends ChangeNotifier {
     required this.speechInput,
     required this.speechOutput,
     required this.sendVoiceMessage,
-    this.countdownDuration = const Duration(milliseconds: 1500),
     DateTime Function()? clock,
     String Function()? uuidGenerator,
   }) : _clock = clock ?? DateTime.now,
        _uuidGenerator = uuidGenerator ?? generateUuidV4;
+
+  static const Duration countdownDuration = Duration(milliseconds: 1500);
 
   static const Set<String> stopCommands = <String>{
     '그만',
@@ -71,7 +74,6 @@ class VoiceConversationController extends ChangeNotifier {
   final SpeechInput speechInput;
   final SpeechOutput speechOutput;
   final VoiceSendCallback sendVoiceMessage;
-  final Duration countdownDuration;
   final DateTime Function() _clock;
   final String Function() _uuidGenerator;
 
@@ -82,6 +84,7 @@ class VoiceConversationController extends ChangeNotifier {
   bool _readRepliesAloud = true;
   String _transcript = '';
   String? _pendingIdempotencyKey;
+  PendingSend? _pendingSend;
   DateTime? _sentWatermark;
   final Set<String> _seenReplyIds = <String>{};
   String? _lastError;
@@ -103,6 +106,7 @@ class VoiceConversationController extends ChangeNotifier {
     VoiceConversationPhase.countdown => '곧 보냅니다…',
     VoiceConversationPhase.review => '내용을 확인해 주세요',
     VoiceConversationPhase.sending => '보내는 중…',
+    VoiceConversationPhase.waitingForConnection => '전송 대기 중',
     VoiceConversationPhase.thinking => '생각 중',
     VoiceConversationPhase.speaking => '읽는 중…',
   };
@@ -258,6 +262,9 @@ class VoiceConversationController extends ChangeNotifier {
     await _submitCapturedTurn(_turnToken);
   }
 
+  /// Resends the turn that is waiting for the connection to come back.
+  void retrySend() => _pendingSend?.retryNow();
+
   Future<void> _submitCapturedTurn(int token) async {
     final text = _transcript.trim();
     if (text.isEmpty) {
@@ -271,14 +278,22 @@ class VoiceConversationController extends ChangeNotifier {
 
     final sendStartedAt = _clock().toUtc();
     try {
-      final result = await sendVoiceMessage(
+      final pending = sendVoiceMessage(
         text: text,
         threadId: _threadId,
         idempotencyKey: key,
       );
-      if (token != _turnToken || _phase != VoiceConversationPhase.sending) {
-        return;
-      }
+      _pendingSend = pending;
+      pending.addListener(() {
+        if (token != _turnToken) return;
+        _phase = pending.waiting
+            ? VoiceConversationPhase.waitingForConnection
+            : VoiceConversationPhase.sending;
+        _notify();
+      });
+      final result = await pending.result;
+      if (token != _turnToken) return;
+      _pendingSend = null;
       _threadId = result.threadId;
       _sentWatermark = sendStartedAt;
       _pendingIdempotencyKey = null;
@@ -360,6 +375,8 @@ class VoiceConversationController extends ChangeNotifier {
     _phase = VoiceConversationPhase.idle;
     _transcript = '';
     _pendingIdempotencyKey = null;
+    _pendingSend?.cancel();
+    _pendingSend = null;
     _lastStopReason = reason;
     _lastError = error;
     await Future.wait([
@@ -380,7 +397,9 @@ class VoiceConversationController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _turnToken += 1;
     _countdownTimer?.cancel();
+    _pendingSend?.cancel();
     unawaited(speechInput.cancelListening());
     unawaited(speechOutput.stop());
     super.dispose();

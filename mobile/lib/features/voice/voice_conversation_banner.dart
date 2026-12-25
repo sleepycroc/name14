@@ -26,6 +26,8 @@ class VoiceConversationBanner extends StatelessWidget {
           VoiceConversationPhase.countdown => Icons.timer_outlined,
           VoiceConversationPhase.review => Icons.edit_note,
           VoiceConversationPhase.sending => Icons.upload_outlined,
+          VoiceConversationPhase.waitingForConnection =>
+            Icons.cloud_off_outlined,
           VoiceConversationPhase.thinking => Icons.psychology_outlined,
           VoiceConversationPhase.speaking => Icons.volume_up,
           VoiceConversationPhase.idle => Icons.mic_none,
@@ -71,6 +73,14 @@ class VoiceConversationBanner extends StatelessWidget {
                       key: const Key('voice_conversation_send_button'),
                       onPressed: controller.sendNow,
                       child: const Text('보내기'),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  if (phase == VoiceConversationPhase.waitingForConnection) ...[
+                    TextButton(
+                      key: const Key('voice_conversation_retry_button'),
+                      onPressed: controller.retrySend,
+                      child: const Text('다시 보내기'),
                     ),
                     const SizedBox(width: 4),
                   ],

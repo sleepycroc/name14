@@ -741,6 +741,9 @@ void main() {
     final received = <BridgeEvent>[];
     final sub = client.events.listen(received.add);
     addTearDown(sub.cancel);
+    final connections = StreamIterator<void>(client.connectionRestored);
+    addTearDown(connections.cancel);
+    final firstConnection = connections.moveNext();
 
     await client.pair(
       PairSubmission(
@@ -750,6 +753,10 @@ void main() {
         retention: RetentionPolicy.idle30Days,
       ),
       connectEvents: true,
+    );
+    expect(
+      await firstConnection.timeout(const Duration(seconds: 5)),
+      isTrue,
     );
 
     // Wait for first WebSocket connection.
@@ -769,7 +776,8 @@ void main() {
     await _waitFor(() => received.any((e) => e.seq == 12));
     expect(client.settingsStore.loadLastEventSeq('dev_test_01'), 12);
 
-    // Normal close triggers reconnect with since=12.
+    // Normal close triggers reconnect with since=12 and announces it.
+    final reconnection = connections.moveNext();
     await daemon.activeSockets.first.close(1001, 'restart');
     await _waitFor(
       () =>
@@ -777,6 +785,10 @@ void main() {
           daemon.activeSockets.length == 1,
     );
     expect(daemon.seenEventSinceValues.last, 12);
+    expect(
+      await reconnection.timeout(const Duration(seconds: 5)),
+      isTrue,
+    );
 
     // Close code 4401 transitions client to Unpaired and wipes keys.
     await daemon.activeSockets.first.close(

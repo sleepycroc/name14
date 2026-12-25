@@ -125,6 +125,10 @@ class BridgeApiClient extends ChangeNotifier {
       StreamController<BridgeEvent>.broadcast();
   final _deviceUpdates = StreamController<List<DeviceInfo>>.broadcast();
   Stream<List<DeviceInfo>> get deviceUpdates => _deviceUpdates.stream;
+  final _connectionRestored = StreamController<void>.broadcast();
+
+  /// Fires each time the events connection to the Mac is established.
+  Stream<void> get connectionRestored => _connectionRestored.stream;
 
   BridgeConnectionPhase _phase = BridgeConnectionPhase.initializing;
   PairingRecord? _pairing;
@@ -558,6 +562,11 @@ class BridgeApiClient extends ChangeNotifier {
             await transitionToUnpaired(notice: '이 기기의 연결이 해제되었습니다.');
           }
         },
+        onConnected: () {
+          if (!_disposed && _generation == activeGen) {
+            _connectionRestored.add(null);
+          }
+        },
         onConnectFailed: () {
           if (_generation == activeGen) {
             _sessionToken = null;
@@ -935,6 +944,7 @@ class BridgeApiClient extends ChangeNotifier {
     unawaited(_teardownActiveTransport());
     unawaited(_eventsController.close());
     unawaited(_deviceUpdates.close());
+    unawaited(_connectionRestored.close());
     super.dispose();
   }
 }
