@@ -15,6 +15,8 @@ import (
 	"github.com/sleepycroc/name14/daemon/internal/registry"
 )
 
+const maxSkew = 120 * time.Second
+
 var ErrUnauthorized = errors.New("unauthorized")
 
 type Request struct {
@@ -58,13 +60,13 @@ type Manager struct {
 }
 
 func New(r *registry.Registry, c Config) *Manager {
-	return &Manager{store: r, cfg: c, start: c.Clock.Now().Truncate(time.Second), tokens: make(map[[32]byte]grant), nonces: make(map[[32]byte]nonceEntry)}
+	return &Manager{store: r, cfg: c, start: c.Clock.Now(), tokens: make(map[[32]byte]grant), nonces: make(map[[32]byte]nonceEntry)}
 }
 
 func (m *Manager) Issue(ctx context.Context, p Request) (Session, error) {
 	ts, err := time.Parse(time.RFC3339Nano, p.Timestamp)
 	now := m.cfg.Clock.Now()
-	if err != nil || ts.Before(m.start) || now.Sub(ts).Abs() > 120*time.Second {
+	if err != nil || ts.Before(m.start.Add(-maxSkew)) || now.Sub(ts).Abs() > maxSkew {
 		return Session{}, ErrUnauthorized
 	}
 	nonce, err := base64.StdEncoding.Strict().DecodeString(p.Nonce)

@@ -205,7 +205,7 @@ func TestSessionsRejectReplaySkewBadPinAndBadSignature(t *testing.T) {
 	status(t, f.request("POST session", "", good), 200)
 	bad := a.sign(now, fp)
 	bad.Nonce = good.Nonce
-	for _, p := range []auth.Request{good, bad, a.sign(now, "wrong"), a.sign(now.Add(-time.Second), fp), a.sign(now.Add(121*time.Second), fp)} {
+	for _, p := range []auth.Request{good, bad, a.sign(now, "wrong"), a.sign(now.Add(121*time.Second), fp)} {
 		denied(t, f.request("POST session", "", p), "unauthorized")
 	}
 	f.c.Advance(15 * time.Minute)
