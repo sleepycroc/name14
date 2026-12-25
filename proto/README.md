@@ -39,7 +39,7 @@ Every error body is `{"error":"<code>"}` (`error` schema) and carries no further
 | `unauthorized` | 401 | Missing or invalid credentials, or an invalid pairing |
 | `revoked` | 401 | The device was disconnected; sent only after its signature verified |
 | `expired` | 401 | The retention period ended; sent only after its signature verified |
-| `bad_request` | 400, 413 | Malformed input, or a file over the size limit (413) |
+| `bad_request` | 400, 413, 416, 426 | Malformed input; a file over the size limit (413); an invalid or unsatisfiable `Range` on `GET /v1/blobs/{sha256}` (416); a non-WebSocket request to `/v1/events` (426) |
 | `not_found` | 404 | Unknown app, device or file |
 | `app_error` | 502 | The app's adapter failed |
 
