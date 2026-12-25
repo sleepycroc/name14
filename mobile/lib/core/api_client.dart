@@ -151,7 +151,7 @@ class BridgeApiClient extends ChangeNotifier {
   bool _disposed = false;
   bool _restoring = false;
   String? _unpairedDeviceId;
-  bool _revoking = false;
+  Future<void>? _revokeRun;
   bool _revokeRequested = false;
   StreamSubscription<List<ConnectivityResult>>? _revokeOnConnectivity;
   Timer? _revokeRetry;
@@ -522,12 +522,21 @@ class BridgeApiClient extends ChangeNotifier {
   /// reached stays queued and is tried again on the next start, resume or
   /// connectivity change, and on a timer while the app is in the foreground:
   /// nothing else tells the phone that a Mac came back.
+  ///
+  /// Calls during a run make it go round once more, and get its future.
   Future<void> _revokePending({bool isRetry = false}) async {
+    if (_disposed) return;
     _revokeRetry?.cancel();
     if (!isRetry) _revokeRetries = 0;
     _revokeRequested = true;
-    if (_revoking) return;
-    _revoking = true;
+    await (_revokeRun ??= _runRevokes());
+  }
+
+  /// Completes when the current run is over and its retry is scheduled.
+  @visibleForTesting
+  Future<void> get revokesSettled async => _revokeRun;
+
+  Future<void> _runRevokes() async {
     // Also when secure storage is locked or failing, which hides the queue.
     var tryAgain = true;
     try {
@@ -556,7 +565,8 @@ class BridgeApiClient extends ChangeNotifier {
     } on Exception {
       tryAgain = true;
     } finally {
-      _revoking = false;
+      // Here, not when the future completes: a call in between would be lost.
+      _revokeRun = null;
       if (tryAgain && _inForeground && !_disposed) {
         final step = min(_revokeRetries++, _revokeRetryDelays.length - 1);
         _revokeRetry = _startTimer(
