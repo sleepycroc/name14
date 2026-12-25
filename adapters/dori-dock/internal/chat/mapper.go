@@ -2,11 +2,8 @@ package chat
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/url"
 	"os"
@@ -14,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sleepycroc/name14/adapters/dori-dock/attachments"
 	"github.com/sleepycroc/name14/adapters/dori-dock/internal/dock"
 	"github.com/sleepycroc/name14/adapters/dori-dock/internal/stdio"
 )
@@ -30,63 +28,17 @@ type Mapper struct {
 
 	mu       sync.Mutex
 	imported map[fileKey]Blob
-	uploads  map[fileKey]func() (Blob, error)
 }
 
 type fileKey struct{ space, message, path string }
 
 func NewMapper(importFile Importer, log *slog.Logger) *Mapper {
-	return &Mapper{importFile: importFile, log: log, imported: map[fileKey]Blob{}, uploads: make(map[fileKey]func() (Blob, error))}
-}
-
-// Record only explicit send attachments. The CLI also promotes paths found
-// in owner text to file segments; those are never authority to open a file.
-func (m *Mapper) RecordUploads(space, message string, paths []string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, p := range paths {
-		key := fileKey{space, message, filepath.Base(p)}
-		if m.uploads[key] == nil {
-			m.uploads[key] = sync.OnceValues(func() (Blob, error) { return uploadedBlob(p) })
-		}
-	}
-}
-
-// Only read the daemon-provided outbox copy, never a path from owner history.
-// The daemon already has the bytes and restores the original name and MIME.
-func uploadedBlob(path string) (Blob, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return Blob{}, err
-	}
-	defer file.Close()
-	hash := sha256.New()
-	size, err := io.Copy(hash, file)
-	if err != nil {
-		return Blob{}, err
-	}
-	return Blob{SHA256: hex.EncodeToString(hash.Sum(nil)), Size: size, Name: filepath.Base(path), MIME: "application/octet-stream"}, nil
-}
-
-func (m *Mapper) ownerPart(k fileKey, exists bool) Part {
-	m.mu.Lock()
-	load := m.uploads[k]
-	m.mu.Unlock()
-	if load == nil {
-		return newText(k.path)
-	}
-	if exists {
-		b, err := load()
-		if err == nil {
-			return newFile(b)
-		}
-		m.log.Warn("could not read upload metadata", "err", err)
-	}
-	return newMissingFile(k.path)
+	return &Mapper{importFile: importFile, log: log, imported: map[fileKey]Blob{}}
 }
 
 // Messages converts messages, importing the files they refer to.
 func (m *Mapper) Messages(ctx context.Context, space string, messages []dock.Message) ([]Message, error) {
+	indexed := attachments.Indexed(attachments.Directory(os.Getenv("DORI_DOCK_HOME"), os.Getenv("HOME"), space))
 	out := make([]Message, 0, len(messages))
 	for _, message := range messages {
 		local := message.Role == "dori" || message.Role == "lane"
@@ -97,13 +49,10 @@ func (m *Mapper) Messages(ctx context.Context, space string, messages []dock.Mes
 			Evidence: make([]Part, 0, len(message.Evidence)),
 		}
 		for _, segment := range message.Segments {
-			if segment.Type == dock.FileSegment && !local {
-				name := filepath.Base(segment.Path)
-				part := newText(name)
-				if message.Role == "owner" {
-					part = m.ownerPart(fileKey{space, message.ID, name}, segment.Exists)
-				}
-				mapped.Segments = append(mapped.Segments, part)
+			// The CLI also recognizes existing absolute paths in typed text.
+			// Only an exact managed copy gives those segments file semantics.
+			if segment.Type == dock.FileSegment && !local && !indexed(segment.Path) {
+				mapped.Segments = append(mapped.Segments, newText(filepath.Base(segment.Path)))
 				continue
 			}
 			part, err := m.segment(ctx, space, message.ID, segment)

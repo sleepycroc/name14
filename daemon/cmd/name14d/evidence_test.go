@@ -19,6 +19,30 @@ import (
 	"github.com/sleepycroc/name14/daemon/internal/server"
 )
 
+func startHistory(t *testing.T, ctx context.Context, home string) func(string, string, string) string {
+	t.Helper()
+	c := clock.Real{}
+	db, err := registry.Open(ctx, home, c)
+	check(t, err)
+	t.Cleanup(func() { check(t, db.DB().Close()) })
+	s := server.New(pairing.Service{Registry: db, Clock: c}, auth.New(db, auth.Config{Clock: c}), false)
+	token := phone(t, s)
+	host, err := (bridge{home: home}).mount(ctx, s)
+	check(t, err)
+	t.Cleanup(host.Close)
+	return func(method, route, body string) string {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, method, "/v1/"+route, strings.NewReader(body))
+		req.Header.Set("Authorization", token)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", route, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+}
+
 func TestRealDoriDockEvidenceAfterMoveAndRestart(t *testing.T) {
 	bin := os.Getenv("DORI_DOCK_BIN")
 	if bin == "" {
@@ -45,25 +69,7 @@ func TestRealDoriDockEvidenceAfterMoveAndRestart(t *testing.T) {
 	}
 	for _, stage := range []string{"initial", "restart"} {
 		t.Run(stage, func(t *testing.T) {
-			c := clock.Real{}
-			db, err := registry.Open(ctx, home, c)
-			check(t, err)
-			defer db.DB().Close()
-			s := server.New(pairing.Service{Registry: db, Clock: c}, auth.New(db, auth.Config{Clock: c}), false)
-			token := phone(t, s)
-			host, err := (bridge{home: home}).mount(ctx, s)
-			check(t, err)
-			defer host.Close()
-			request := func(method, route, body string) string {
-				req := httptest.NewRequestWithContext(ctx, method, "/v1/"+route, strings.NewReader(body))
-				req.Header.Set("Authorization", token)
-				w := httptest.NewRecorder()
-				s.ServeHTTP(w, req)
-				if w.Code != 200 {
-					t.Fatalf("%s: %d %s", route, w.Code, w.Body)
-				}
-				return w.Body.String()
-			}
+			request := startHistory(t, ctx, home)
 			get := func() {
 				raw := request("POST", "apps/dori-dock/call", `{"method":"threads.get","params":{"space":"t","thread":"qa-evidence"}}`)
 				var result struct {

@@ -44,7 +44,7 @@ func setup(t *testing.T) *fixture {
 	check(t, err)
 	dir := filepath.Join(home, "adapters")
 	check(t, os.Mkdir(dir, 0700))
-	data, err := json.Marshal(Manifest{App: App{"fake", "chat@1"}, Command: []string{exe}, Env: map[string]string{"NAME14_TEST_ADAPTER_DIR": home, "DORI_DOCK_HOME": home, "GORACE": "atexit_sleep_ms=0"}})
+	data, err := json.Marshal(Manifest{App: App{"dori-dock", "chat@1"}, Command: []string{exe}, Env: map[string]string{"NAME14_TEST_ADAPTER_DIR": home, "DORI_DOCK_HOME": home, "DORI_DOCK_BIN": exe, "GORACE": "atexit_sleep_ms=0"}})
 	check(t, err)
 	check(t, os.WriteFile(filepath.Join(dir, "test.json"), data, 0600))
 	alerts := make(chan push.Notification, 8)
@@ -83,8 +83,8 @@ func (f *fixture) changed() {
 }
 func (f *fixture) call(ctx context.Context, body string, status int) string {
 	f.t.Helper()
-	req := httptest.NewRequestWithContext(ctx, "POST", "/v1/apps/fake/call", strings.NewReader(body))
-	req.SetPathValue("app", "fake")
+	req := httptest.NewRequestWithContext(ctx, "POST", "/v1/apps/dori-dock/call", strings.NewReader(body))
+	req.SetPathValue("app", "dori-dock")
 	w := httptest.NewRecorder()
 	f.h.handle(w, req)
 	if w.Code != status {
@@ -122,7 +122,9 @@ func TestConcurrentImportWhileGetPending(t *testing.T) {
 	f := setup(t)
 	dir := filepath.Join(f.cfg.Home, "t", "attachments", "copy")
 	check(t, os.MkdirAll(dir, 0700))
-	check(t, os.WriteFile(filepath.Join(dir, "가.txt"), []byte("content"), 0600))
+	path := filepath.Join(dir, "가.txt")
+	check(t, os.WriteFile(path, []byte("content"), 0600))
+	check(t, os.WriteFile(filepath.Join(filepath.Dir(dir), ".index.jsonl"), []byte(`{"path":"`+path+`"}`+"\n"), 0600))
 	raw := f.call(t.Context(), `{"method":"threads.get","params":{"space":"t","thread":"imports"}}`, 200)
 	var got struct{ Imports []blobsResult }
 	check(t, json.Unmarshal([]byte(raw), &got))
@@ -195,7 +197,7 @@ func TestChangedMapsUnopenedIncomingFile(t *testing.T) {
 		f.changed()
 	}
 	check(t, os.Remove(path))
-	files, err := f.cfg.Store.MessageFiles("fake", "t", "T", "reply")
+	files, err := f.cfg.Store.MessageFiles("dori-dock", "t", "T", "reply")
 	check(t, err)
 	if len(files) != 1 || files[0].Blob != b {
 		t.Fatal(files)

@@ -117,8 +117,10 @@ the daemon to the adapter's stdin, the adapter to its stdout.
   (`event` schema): `event` becomes `type`, and `seq` and `app` are added.
 - `ready` means the adapter now watches that space. It is not forwarded to phones.
 - `blobs.importPath` links to the active `threads.get` via `callId`; an independent watch supplies
-  `space` and `thread` instead. The daemon checks non-attachment paths against the local CLI's
-  Dori/lane file segments and evidence. Owner text is not authorization. Paths stay on this channel.
+  `space` and `thread` instead. The daemon checks the requested thread through the local CLI.
+  A managed copy must be a reported file segment with its exact path in the profile's
+  `attachments/.index.jsonl`. Only Dori and lane messages can authorize other file segments
+  or evidence. Owner text is not authorization. Paths stay on this channel.
 
 ## Admin socket
 

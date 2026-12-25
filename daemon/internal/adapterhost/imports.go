@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sleepycroc/name14/adapters/dori-dock/attachments"
 	"github.com/sleepycroc/name14/daemon/internal/blobs"
 )
 
@@ -29,13 +30,14 @@ var errDenied = errors.New("file not authorized by thread history")
 // determines which history can grant access. Read it lazily once per get.
 type importScope struct {
 	ctx     context.Context
-	space   string
+	dir     string
 	allowed func() (map[string]bool, error)
 }
 
 func (m Manifest) scope(ctx context.Context, p getParams) *importScope {
-	return &importScope{ctx: ctx, space: p.Space, allowed: sync.OnceValues(func() (map[string]bool, error) {
-		return m.reported(ctx, p)
+	dir := attachments.Directory(m.env("DORI_DOCK_HOME"), m.env("HOME"), p.Space)
+	return &importScope{ctx: ctx, dir: dir, allowed: sync.OnceValues(func() (map[string]bool, error) {
+		return m.reported(ctx, p, dir)
 	})}
 }
 
@@ -62,20 +64,15 @@ func (c *connection) importAllowed(ctx context.Context, store *blobs.Store, p im
 	default:
 		return blobs.Blob{}, errDenied
 	}
-	if scope == nil || scope.ctx.Err() != nil || !filepath.IsLocal(scope.space) || filepath.Base(scope.space) != scope.space || scope.space == "." {
+	if scope == nil || scope.ctx.Err() != nil || scope.dir == "" {
 		return blobs.Blob{}, errDenied
-	}
-	home := c.manifest.env("DORI_DOCK_HOME")
-	if home == "" {
-		home = filepath.Join(c.manifest.env("HOME"), ".dori-dock")
-	}
-	root := filepath.Join(home, scope.space, "attachments")
-	if rel, err := filepath.Rel(root, p.Path); err == nil && filepath.IsLocal(rel) {
-		return importAttachment(store, root, rel)
 	}
 	allowed, err := scope.allowed()
 	if err != nil || !allowed[p.Path] || scope.ctx.Err() != nil || ctx.Err() != nil {
 		return blobs.Blob{}, errDenied
+	}
+	if rel, err := filepath.Rel(scope.dir, p.Path); err == nil && filepath.IsLocal(rel) {
+		return importAttachment(store, scope.dir, rel)
 	}
 	return store.ImportPath(p.Path)
 }
@@ -107,7 +104,7 @@ func importAttachment(store *blobs.Store, dir, rel string) (blobs.Blob, error) {
 
 // Obtain the allow-set directly from the local CLI. A stdio peer declaring
 // "role=dori" is not evidence that the local program reported a path.
-func (m Manifest) reported(ctx context.Context, p getParams) (map[string]bool, error) {
+func (m Manifest) reported(ctx context.Context, p getParams, dir string) (map[string]bool, error) {
 	if m.ID != "dori-dock" {
 		return nil, errDenied
 	}
@@ -148,14 +145,16 @@ func (m Manifest) reported(ctx context.Context, p getParams) (map[string]bool, e
 		return nil, errDenied
 	}
 	allowed := map[string]bool{}
+	indexed := attachments.Indexed(dir)
 	for _, msg := range history.Messages {
-		if msg.Role != "dori" && msg.Role != "lane" {
-			continue
-		}
+		local := msg.Role == "dori" || msg.Role == "lane"
 		for _, s := range msg.Segments {
-			if s.Type == "file" && s.Exists {
+			if s.Type == "file" && s.Exists && (local || indexed(s.Path)) {
 				allowed[s.Path] = true
 			}
+		}
+		if !local {
+			continue
 		}
 		for _, item := range msg.Evidence {
 			if filepath.IsAbs(item) {

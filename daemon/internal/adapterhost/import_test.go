@@ -35,11 +35,16 @@ func TestImportGrantsAreLocalToOneHistory(t *testing.T) {
 	check(t, os.MkdirAll(dir, 0700))
 	link := filepath.Join(dir, "redirect")
 	check(t, os.Symlink(owner, link))
+	unindexed := filepath.Join(dir, "unindexed.txt")
+	unreported := filepath.Join(dir, "unreported.txt")
+	check(t, os.WriteFile(unindexed, []byte("not indexed"), 0600))
+	check(t, os.WriteFile(unreported, []byte("not in thread"), 0600))
+	check(t, os.WriteFile(filepath.Join(dir, ".index.jsonl"), []byte(`{"path":"`+unreported+`"}`+"\n"+`{"path":"`+link+`"}`+"\n"), 0600))
 	bin := filepath.Join(home, "test-cli")
 	check(t, os.WriteFile(bin, []byte(`#!/bin/sh
 test "$1 $2 $3 $4 $5" = "api messages --dori t --thread" || exit 1
 case "$6" in
- T) printf '{"api":1,"thread":{"id":"T"},"messages":[{"role":"owner","segments":[{"type":"file","path":"%s","exists":true}]},{"role":"lane","evidence":["%s"]}]}' "$DORI_DOCK_HOME/owner" "$DORI_DOCK_HOME/proof" ;;
+ T) printf '{"api":1,"thread":{"id":"T"},"messages":[{"role":"owner","segments":[{"type":"file","path":"%s","exists":true},{"type":"file","path":"%s","exists":true},{"type":"file","path":"%s","exists":true}]},{"role":"lane","evidence":["%s"]}]}' "$DORI_DOCK_HOME/owner" "$DORI_DOCK_HOME/t/attachments/unindexed.txt" "$DORI_DOCK_HOME/t/attachments/redirect" "$DORI_DOCK_HOME/proof" ;;
  U) printf '{"api":1,"thread":{"id":"U"},"messages":[]}' ;;
  *) exit 1 ;;
 esac
@@ -65,9 +70,9 @@ esac
 			t.Fatal(b)
 		}
 	}
-	for _, p := range []string{owner, link, filepath.Join(home, "other", "attachments", "file")} {
+	for _, p := range []string{owner, link, unindexed, unreported, filepath.Join(home, "other", "attachments", "file")} {
 		if request("first", p).Error == nil {
-			t.Fatal("unauthorized path accepted", p)
+			t.Error("unauthorized path accepted", p)
 		}
 	}
 	if request("other", proof).Error == nil {

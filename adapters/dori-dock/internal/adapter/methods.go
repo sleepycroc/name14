@@ -182,7 +182,6 @@ func (a *adapter) send(ctx context.Context, params sendParams) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.mapper.RecordUploads(params.Space, sent.MessageID, *params.AttachmentPaths)
 	return sentResult(sent), nil
 }
 

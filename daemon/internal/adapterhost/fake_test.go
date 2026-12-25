@@ -12,6 +12,13 @@ import (
 
 func TestMain(m *testing.M) {
 	if dir := os.Getenv("NAME14_TEST_ADAPTER_DIR"); dir != "" {
+		if len(os.Args) > 1 && os.Args[1] == "api" {
+			if strings.Join(os.Args[1:], " ") != "api messages --dori t --thread imports" {
+				os.Exit(1)
+			}
+			fmt.Printf(`{"api":1,"thread":{"id":"imports"},"messages":[{"role":"owner","segments":[{"type":"file","path":%q,"exists":true}]}]}`, filepath.Join(dir, "t", "attachments", "copy", "가.txt"))
+			os.Exit(0)
+		}
 		if err := fake(dir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

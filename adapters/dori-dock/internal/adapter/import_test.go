@@ -1,8 +1,6 @@
 package adapter_test
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -36,12 +34,7 @@ func TestOwnerUploadNeverImportsSameNamedTextReference(t *testing.T) {
 	if len(h.importedPaths()) != 0 {
 		t.Fatal("owner caused an import", h.importedPaths())
 	}
-	for _, seg := range got["messages"].([]any)[0].(object)["segments"].([]any) {
-		part := seg.(object)
-		if part["type"] == "file" && part["blob"].(object)["sha256"] != fmt.Sprintf("%x", sha256.Sum256([]byte("uploaded"))) {
-			t.Fatal("unexpected file", part)
-		}
-	}
+	requireJSON(t, got["messages"].([]any)[0].(object)["segments"], `[{"type":"text","text":"0-proof.txt"}]`)
 }
 
 func TestOwnerTextNeverRequestsAnImport(t *testing.T) {
@@ -53,7 +46,18 @@ func TestOwnerTextNeverRequestsAnImport(t *testing.T) {
 	}
 	fake := newFakeDock(t)
 	// These are only strings in fake CLI output. Never open them in the test host.
-	paths := []string{"/etc/hosts", "~/.ssh/id_ed25519", proof}
+	dir := filepath.Join(home, "work", "attachments")
+	unindexed := filepath.Join(dir, "copy", "unlisted.txt")
+	if err := os.MkdirAll(filepath.Dir(unindexed), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unindexed, []byte("not indexed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".index.jsonl"), []byte(marshal(t, object{"path": unindexed + ".other"})+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"/etc/hosts", "~/.ssh/id_ed25519", proof, unindexed}
 	var parts []object
 	for _, path := range paths {
 		parts = append(parts, object{"type": "file", "path": path, "exists": true})
@@ -71,4 +75,7 @@ func TestOwnerTextNeverRequestsAnImport(t *testing.T) {
 		t.Errorf("owner caused %d import requests", len(h.importedPaths()))
 	}
 	checkStrings(t, got, paths)
+	requireJSON(t, got["messages"].([]any)[0].(object)["segments"], `[
+		{"type":"text","text":"hosts"},{"type":"text","text":"id_ed25519"},
+		{"type":"text","text":"synthetic.txt"},{"type":"text","text":"unlisted.txt"}]`)
 }
