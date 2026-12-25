@@ -124,7 +124,6 @@ func TestConcurrentImportWhileGetPending(t *testing.T) {
 	check(t, os.MkdirAll(dir, 0700))
 	path := filepath.Join(dir, "가.txt")
 	check(t, os.WriteFile(path, []byte("content"), 0600))
-	check(t, os.WriteFile(filepath.Join(filepath.Dir(dir), ".index.jsonl"), []byte(`{"path":"`+path+`"}`+"\n"), 0600))
 	raw := f.call(t.Context(), `{"method":"threads.get","params":{"space":"t","thread":"imports"}}`, 200)
 	var got struct{ Imports []blobsResult }
 	check(t, json.Unmarshal([]byte(raw), &got))
@@ -132,6 +131,15 @@ func TestConcurrentImportWhileGetPending(t *testing.T) {
 	if len(got.Imports) != 2 || got.Imports[0] != want || got.Imports[1] != want {
 		t.Fatal(raw)
 	}
+}
+
+func TestGetPassesTheCursorBothWays(t *testing.T) {
+	f := setup(t)
+	const get = `{"method":"threads.get","params":{"space":"t","thread":"paged","before":"m7"}}`
+	if got := f.call(t.Context(), get, 200); got != `{"before":"m7","hasMore":true,"messages":[]}` {
+		t.Fatal(got)
+	}
+	f.call(t.Context(), strings.Replace(get, "m7", "", 1), 400)
 }
 
 func TestSendUsesReceiptAndRestoresMissingFileAfterText(t *testing.T) {

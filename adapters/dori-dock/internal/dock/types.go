@@ -38,17 +38,29 @@ const (
 	FileSegment SegmentType = "file"
 )
 
-// Segment has Text when it is a TextSegment, and Path and Exists when it is a FileSegment.
+// Segment has Text when it is a TextSegment, and the other fields when it is a FileSegment.
 type Segment struct {
 	Type   SegmentType `json:"type"`
 	Text   string      `json:"text"`
 	Path   string      `json:"path"`
 	Exists bool        `json:"exists"`
+	// Managed marks dori-dock's own copy of an attachment.
+	Managed bool `json:"managed"`
 }
 
 type History struct {
 	Thread   Thread    `json:"thread"`
 	Messages []Message `json:"messages"`
+	HasMore  bool      `json:"hasMore"`
+	// NextBefore is the cursor of the page before this one, or nil when HasMore is false.
+	NextBefore *string `json:"nextBefore"`
+}
+
+// Page selects messages of a thread: the latest ones, or those just before the message Before.
+// A nil Limit uses dori-dock's default.
+type Page struct {
+	Before string
+	Limit  *int
 }
 
 // Outgoing is an owner message. MessageID makes a repeated send deliver only once.

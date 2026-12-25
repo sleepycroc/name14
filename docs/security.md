@@ -105,12 +105,13 @@ name14 devices revoke <id-or-prefix>
 The daemon copies a file from the Mac for the phone only if the local dori-dock CLI reports it in the thread
 the phone or the adapter's watch is reading, and it is either:
 
-- in the profile's `attachments/` directory and listed in that directory's `.index.jsonl`, or
+- reported there as dori-dock's own copy of an attachment (`managed`), or
 - named by a reply from Dori or a lane, as a file or as evidence.
 
-Text written by the owner never causes a file outside that index to be copied, also when the text of a later
-reply repeats the path; a reply that lists it as its evidence does share it. A path inside `attachments/` must
-still resolve inside it, so a symlink cannot lead out.
+Text written by the owner never causes any other file to be copied, also when the text of a later reply repeats
+the path; a reply that lists it as its evidence does share it. Inside dori-dock's attachments directory only
+managed copies are shared, and a path there must still resolve inside it, so a symlink cannot lead out.
+name14 takes all of this from `dori-dock api messages` and reads none of dori-dock's private files.
 
 A file the phone sends is copied to `outbox/` in the home as `<position>-<name>` for dori-dock to read. When
 the daemon shows that message again, it removes those names (and their full outbox paths) from the text and

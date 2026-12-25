@@ -41,7 +41,7 @@ Every error body is `{"error":"<code>"}` (`error` schema) and carries no further
 | `revoked` | 401 | The device was disconnected; sent only to a caller that proved who it is (below) |
 | `expired` | 401 | The retention period ended; sent only to a caller that proved who it is (below) |
 | `bad_request` | 400, 413, 416, 426 | Malformed input; a file over the size limit (413); an invalid or unsatisfiable `Range` on `GET /v1/blobs/{sha256}` (416); a non-WebSocket request to `/v1/events` (426) |
-| `not_found` | 404 | Unknown app, device or file |
+| `not_found` | 404 | Unknown app, device, thread or file, or a `before` that is not in the thread |
 | `app_error` | 502 | The app's adapter failed |
 | `app_error` | 500 | Internal daemon fault while storing or reading a file |
 
@@ -93,6 +93,9 @@ The envelope is `{seq, type, app, space, payload}`.
 - A message's content is its `segments`: `text`, `file` (a blob) or `missing_file` (a file that no longer exists).
 - `evidence` entries are `url`, `file` (a blob) or `text`.
 - Mac file paths never appear: files are blobs, and a missing file keeps only its name.
+- `threads.get` returns the latest messages, oldest first: `limit` of them, 200 by default. When `hasMore` is true,
+  the same call with the returned `before` gives the page just before them. `before` is `null` at the start of the
+  thread.
 - `threads.send` needs non-blank `text` or at least one attachment (the SHA-256 of an uploaded blob).
   Omitting `thread` starts a new one. Repeating an `idempotencyKey` never sends twice.
 - `attachmentNames` gives each attachment its name in that message, in the order of `attachments`.
@@ -146,10 +149,9 @@ the daemon to the adapter's stdin, the adapter to its stdout.
 - `ready` means the adapter now watches that space. It is not forwarded to phones.
 - `blobs.importPath` links to the active `threads.get` via `callId`; an independent watch supplies
   `space` and `thread` instead. The daemon checks the requested thread through the local CLI.
-  A managed copy must be a reported file segment with its exact path in the profile's
-  `attachments/.index.jsonl`. Only Dori and lane messages can authorize other file segments
-  or evidence. Owner text is not authorization, including when a reply repeats an
-  owner-only file reference in the same thread. Paths stay on this channel.
+  A file segment that dori-dock reports as its own copy of an attachment (`managed`) is allowed. Only Dori
+  and lane messages can authorize other file segments or evidence. Owner text is not authorization, including
+  when a reply repeats an owner-only file reference in the same thread. Paths stay on this channel.
 
 ## Admin socket
 

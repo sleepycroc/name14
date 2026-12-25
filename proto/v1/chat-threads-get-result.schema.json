@@ -11,11 +11,25 @@
       "items": {
         "$ref": "common.schema.json#/$defs/message"
       }
+    },
+    "hasMore": {
+      "description": "Whether the thread has messages older than these",
+      "type": "boolean"
+    },
+    "before": {
+      "description": "The params' before for the next older page; null when hasMore is false",
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
     }
   },
   "required": [
     "thread",
-    "messages"
+    "messages",
+    "hasMore",
+    "before"
   ],
   "additionalProperties": false
 }

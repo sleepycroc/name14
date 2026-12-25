@@ -85,11 +85,14 @@ func (c *Client) Threads(ctx context.Context, dori, query, status string) ([]Thr
 	return out.Threads, err
 }
 
-// Messages returns the thread's latest messages, oldest first. A nil limit uses dori-dock's default.
-func (c *Client) Messages(ctx context.Context, dori, thread string, limit *int) (History, error) {
+// Messages returns one page of the thread, oldest message first.
+func (c *Client) Messages(ctx context.Context, dori, thread string, page Page) (History, error) {
 	args := []string{"messages", "--dori", dori, "--thread", thread}
-	if limit != nil {
-		args = append(args, "--limit", strconv.Itoa(*limit))
+	if page.Limit != nil {
+		args = append(args, "--limit", strconv.Itoa(*page.Limit))
+	}
+	if page.Before != "" {
+		args = append(args, "--before", page.Before)
 	}
 	var out History
 	err := c.call(ctx, callTimeout, &out, args...)

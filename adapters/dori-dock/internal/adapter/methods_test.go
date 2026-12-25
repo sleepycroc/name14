@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sleepycroc/name14/adapters/dori-dock/internal/adapter"
@@ -64,7 +65,65 @@ func TestThreadsGetHidesMacPaths(t *testing.T) {
 			{"type":"file","blob":{"sha256":"845e91831319e89c4d656bdb80c278ac09a7230d61e5dfd2e1b1fbb436ac8917","size":6,"name":"report.pdf","mime":"application/octet-stream"}},
 			{"type":"text","text":"trace.txt"},
 			{"type":"url","url":"https://github.com/sleepycroc/name14/pull/1"},
-			{"type":"text","text":"go test ok"}]}]}`)
+			{"type":"text","text":"go test ok"}]}],"hasMore":false,"before":null}`)
+}
+
+// The ID of a lane claim contains a Mac path, so the phone knows the message only by a replacement.
+func TestThreadsGetPagesWithIDsThatContainPaths(t *testing.T) {
+	const claim = "claim:live:/Users/me/proof.pdf"
+	message := func(id string) string {
+		return marshal(t, object{"createdAt": "2026-12-25T08:00:00Z", "id": id, "role": "lane", "source": "cli", "segments": []object{}, "evidence": []string{}})
+	}
+	page := func(messages, next string) reply {
+		line := messagesLine(messages)
+		if next != "" {
+			line = strings.Replace(strings.Replace(line, `"hasMore":false`, `"hasMore":true`, 1), `"nextBefore":null`, `"nextBefore":`+marshal(t, next), 1)
+		}
+		return reply{line: line}
+	}
+	fake := newFakeDock(t)
+	fake.handle("messages", func(args []string) reply {
+		switch before := flag(args, "--before"); {
+		case flag(args, "--limit") != "1":
+			return page(message("m1")+","+message(claim)+","+message("m3"), "")
+		case before == "":
+			return page(message("m3"), "m3")
+		case before == "m3":
+			return page(message(claim), claim)
+		case before == claim:
+			return page(message("m1"), "")
+		default:
+			return reply{1, `{"api":1,"error":{"code":"not_found","message":"no message"}}`}
+		}
+	})
+	h, _ := startAdapter(t, fake, adapter.DefaultTiming)
+	params := object{"space": "work", "thread": "4F0C2B9A", "limit": 1}
+	var ids []any
+	for {
+		got := h.result("threads.get", params)
+		checkStrings(t, got, []string{"/Users/"})
+		id := got["messages"].([]any)[0].(object)["id"]
+		ids = append(ids, id)
+		if got["hasMore"] != true {
+			if got["before"] != nil {
+				t.Errorf("the last page has the cursor %v", got["before"])
+			}
+			break
+		}
+		if got["before"] != id {
+			t.Fatalf("cursor %v for a page that starts with %v", got["before"], id)
+		}
+		params["before"] = got["before"]
+	}
+	if len(ids) != 3 || ids[0] != "m3" || ids[2] != "m1" {
+		t.Errorf("walked %v", ids)
+	}
+	for _, unknown := range []string{"m9", "opaque-00000000000000000000000000000000"} {
+		params["before"] = unknown
+		if got := h.errorCode("threads.get", params); got != "not_found" {
+			t.Errorf("before %s: %v", unknown, got)
+		}
+	}
 }
 
 func TestThreadsGetStaysReadableWhenTheDaemonRefusesAFile(t *testing.T) {
@@ -201,6 +260,7 @@ func TestInvalidRequestsAreRejectedBeforeDoriDockRuns(t *testing.T) {
 		"params of a wrong type":    {"threads.list", object{"space": 1}},
 		"list without a space":      {"threads.list", object{}},
 		"get without a thread":      {"threads.get", object{"space": "work"}},
+		"get before nothing":        {"threads.get", object{"space": "work", "thread": "T", "before": ""}},
 		"seen without a thread":     {"threads.markSeen", object{"space": "work"}},
 		"send without a space":      {"threads.send", send(object{"space": ""})},
 		"send to an empty thread":   {"threads.send", send(object{"thread": ""})},
