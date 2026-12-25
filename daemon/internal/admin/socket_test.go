@@ -2,7 +2,9 @@ package admin_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -104,6 +106,49 @@ func TestAdminSocketMatchesSchemas(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	for _, raw := range []string{
+		`{"jsonrpc":"2.0","method":"status","params":{}}`,
+		`{"jsonrpc":"2.0","id":null,"method":"status","params":{}}`,
+		`{"jsonrpc":"2.0","id":true,"method":"status","params":{}}`,
+		`{"jsonrpc":"2.0","id":[],"method":"status","params":{}}`,
+		`{"jsonrpc":"2.0","id":{},"method":"status","params":{}}`,
+		`{"jsonrpc":"2.0","id":1.5,"method":"status","params":{}}`,
+		`{"jsonrpc":"1.0","id":1,"method":"status","params":{}}`,
+		`{"jsonrpc":"2.0","id":"ok","method":"status","params":{"dev":false}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"pair","params":{"dev":null}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"devices.revoke","params":{}}`,
+	} {
+		t.Run("invalid", func(t *testing.T) {
+			c, err := net.DialTimeout("unix", "admin.sock", time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := c.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			if _, err := io.WriteString(c, raw); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case wire := <-l.completed:
+				var reply struct {
+					ID    json.RawMessage
+					Error struct{ Code int }
+				}
+				if err := json.Unmarshal(wire.response.Bytes(), &reply); err != nil {
+					t.Fatal(err)
+				}
+				if string(reply.ID) != "null" || reply.Error.Code != -32600 {
+					t.Errorf("%s: id=%s code=%d", raw, reply.ID, reply.Error.Code)
+				}
+				response(t, &wire.response)
+			case <-time.After(6 * time.Second):
+				t.Fatal("admin reply timed out")
+			}
+		})
+	}
 	for _, q := range []admin.Request{
 		{Method: "status"},
 		{Method: "pair"},

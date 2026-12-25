@@ -3,12 +3,14 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -76,6 +78,48 @@ func Listen(home string) (net.Listener, error) {
 	return l, nil
 }
 
+var integerID = regexp.MustCompile(`^-?[0-9]+$`)
+
+// Decode one object without waiting for the client to close the socket.
+// Keep the raw ID for an exact echo, and distinguish absent params from {}.
+func readRequest(r io.Reader) (Request, bool) {
+	var raw json.RawMessage
+	if json.NewDecoder(io.LimitReader(r, 4096)).Decode(&raw) != nil {
+		return Request{}, false
+	}
+	var wire struct {
+		Version string                     `json:"jsonrpc"`
+		ID      json.RawMessage            `json:"id"`
+		Method  string                     `json:"method"`
+		Params  map[string]json.RawMessage `json:"params"`
+	}
+	if jsonv2.Unmarshal(raw, &wire, jsonv2.RejectUnknownMembers(true)) != nil || wire.Version != "2.0" || wire.Params == nil {
+		return Request{}, false
+	}
+	if len(wire.ID) == 0 || (wire.ID[0] != '"' && !integerID.Match(wire.ID)) {
+		return Request{}, false
+	}
+	q := Request{Version: wire.Version, ID: wire.ID, Method: wire.Method}
+	switch q.Method {
+	case "status", "devices.list":
+		return q, len(wire.Params) == 0
+	case "pair":
+		if len(wire.Params) == 0 {
+			return q, true
+		}
+		dev := string(wire.Params["dev"])
+		q.Params.Dev = dev == "true"
+		return q, len(wire.Params) == 1 && (q.Params.Dev || dev == "false")
+	case "devices.revoke":
+		if len(wire.Params) != 1 || json.Unmarshal(wire.Params["id"], &q.Params.ID) != nil || q.Params.ID == "" {
+			return Request{}, false
+		}
+		return q, true
+	default:
+		return Request{}, false
+	}
+}
+
 func Serve(ctx context.Context, l net.Listener, s *server.Server) error {
 	var group sync.WaitGroup
 	defer group.Wait()
@@ -89,9 +133,9 @@ func Serve(ctx context.Context, l net.Listener, s *server.Server) error {
 			if c.SetDeadline(time.Now().Add(5*time.Second)) != nil {
 				return
 			}
-			var q Request
+			q, valid := readRequest(c)
 			resp := response{Version: "2.0"}
-			if json.NewDecoder(io.LimitReader(c, 4096)).Decode(&q) != nil || q.Version != "2.0" {
+			if !valid {
 				resp.Error = &rpcError{-32600, "invalid request"}
 			} else {
 				resp.ID = q.ID
@@ -133,7 +177,7 @@ func execute(ctx context.Context, s *server.Server, q Request) (Result, error) {
 				target = d.ID
 			}
 		}
-		if target == "" || q.Params.ID == "" {
+		if target == "" {
 			return Result{}, errors.New("unknown device")
 		}
 		return Result{Status: "revoked " + string(target)}, s.Auth.Revoke(ctx, target, "mac")
