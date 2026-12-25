@@ -113,6 +113,11 @@ the path; a reply that lists it as its evidence does share it. Inside dori-dock'
 managed copies are shared, and a path there must still resolve inside it, so a symlink cannot lead out.
 name14 takes all of this from `dori-dock api messages` and reads none of dori-dock's private files.
 
+`managed` means that dori-dock recorded the copy in its own store and that the file is inside the real attachments
+directory. name14 trusts that store, including its attachment index: anyone who can write to it already runs as you
+and can read your files, so writes to it are outside the threat model. An entry that leads outside the real
+attachments directory is still refused.
+
 A file the phone sends is copied to `outbox/` in the home as `<position>-<name>` for dori-dock to read. When
 the daemon shows that message again, it removes those names (and their full outbox paths) from the text and
 shows the files instead. It does so only for messages sent through the outbox, and only where the name stands
