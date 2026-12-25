@@ -120,7 +120,8 @@ the daemon to the adapter's stdin, the adapter to its stdout.
   `space` and `thread` instead. The daemon checks the requested thread through the local CLI.
   A managed copy must be a reported file segment with its exact path in the profile's
   `attachments/.index.jsonl`. Only Dori and lane messages can authorize other file segments
-  or evidence. Owner text is not authorization. Paths stay on this channel.
+  or evidence. Owner text is not authorization, including when a reply repeats an
+  owner-only file reference in the same thread. Paths stay on this channel.
 
 ## Admin socket
 

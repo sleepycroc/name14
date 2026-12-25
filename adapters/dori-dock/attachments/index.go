@@ -60,7 +60,9 @@ func Indexed(dir string) func(string) bool {
 			if json.Unmarshal(lines.Bytes(), &row) != nil || row.Path == "" {
 				return nil
 			}
-			paths[row.Path] = true
+			if within(dir, row.Path) {
+				paths[row.Path] = true
+			}
 		}
 		if lines.Err() != nil {
 			return nil
@@ -68,7 +70,50 @@ func Indexed(dir string) func(string) bool {
 		return paths
 	})
 	return func(path string) bool {
-		return dir != "" && strings.HasPrefix(path, dir+string(filepath.Separator)) &&
-			filepath.Clean(path) == path && load()[path]
+		return within(dir, path) && load()[path]
+	}
+}
+
+// Check the original spelling before resolving anything: an index entry
+// cannot grant access by normalizing away parent components.
+func within(dir, path string) bool {
+	return filepath.IsAbs(dir) && strings.HasPrefix(path, dir+string(filepath.Separator)) &&
+		filepath.Clean(path) == path && path != filepath.Join(dir, ".index.jsonl")
+}
+
+// Confined validates existing copies. The host still opens through os.Root
+// so the check here is not relied on for confinement during the actual read.
+func Confined(dir, path string) bool {
+	if !within(dir, path) {
+		return false
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	real, err := filepath.EvalSymlinks(path)
+	return err == nil && within(root, real)
+}
+
+// SegmentPolicy consumes file segments oldest first, scoped to one thread
+// snapshot. The CLI recognizes a path even in a quotation. Repeating an
+// owner-only mention in a reply does not make it a new local share.
+func SegmentPolicy(dir string) func(role, path string) bool {
+	indexed := Indexed(dir)
+	ownerOnly := make(map[string]bool)
+	return func(role, path string) bool {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return false
+		}
+		if indexed(path) {
+			return true
+		}
+		switch role {
+		case "owner":
+			ownerOnly[path] = true
+		case "dori", "lane":
+			return !ownerOnly[path]
+		}
+		return false
 	}
 }

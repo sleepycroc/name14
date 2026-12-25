@@ -19,7 +19,13 @@ import (
 	"github.com/sleepycroc/name14/daemon/internal/server"
 )
 
-func startHistory(t *testing.T, ctx context.Context, home string) func(string, string, string) string {
+type pairedHistory struct {
+	ctx   context.Context
+	s     *server.Server
+	token string
+}
+
+func mountHistory(t *testing.T, ctx context.Context, home string) pairedHistory {
 	t.Helper()
 	c := clock.Real{}
 	db, err := registry.Open(ctx, home, c)
@@ -30,12 +36,24 @@ func startHistory(t *testing.T, ctx context.Context, home string) func(string, s
 	host, err := (bridge{home: home}).mount(ctx, s)
 	check(t, err)
 	t.Cleanup(host.Close)
+	return pairedHistory{ctx, s, token}
+}
+
+func (p pairedHistory) request(method, route, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequestWithContext(p.ctx, method, "/v1/"+route, strings.NewReader(body))
+	req.Header.Set("Authorization", p.token)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	p.s.ServeHTTP(w, req)
+	return w
+}
+
+func startHistory(t *testing.T, ctx context.Context, home string) func(string, string, string) string {
+	t.Helper()
+	p := mountHistory(t, ctx, home)
 	return func(method, route, body string) string {
 		t.Helper()
-		req := httptest.NewRequestWithContext(ctx, method, "/v1/"+route, strings.NewReader(body))
-		req.Header.Set("Authorization", token)
-		w := httptest.NewRecorder()
-		s.ServeHTTP(w, req)
+		w := p.request(method, route, body)
 		if w.Code != 200 {
 			t.Fatalf("%s: %d %s", route, w.Code, w.Body)
 		}

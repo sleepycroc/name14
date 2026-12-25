@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"mime"
 	"net/url"
 	"os"
@@ -72,6 +73,9 @@ func (c *connection) importAllowed(ctx context.Context, store *blobs.Store, p im
 		return blobs.Blob{}, errDenied
 	}
 	if rel, err := filepath.Rel(scope.dir, p.Path); err == nil && filepath.IsLocal(rel) {
+		if !attachments.Confined(scope.dir, p.Path) {
+			return blobs.Blob{}, errDenied
+		}
 		return importAttachment(store, scope.dir, rel)
 	}
 	return store.ImportPath(p.Path)
@@ -102,9 +106,16 @@ func importAttachment(store *blobs.Store, dir, rel string) (blobs.Blob, error) {
 	return store.Put(file, filepath.Base(rel), mime.TypeByExtension(filepath.Ext(rel)))
 }
 
-// Obtain the allow-set directly from the local CLI. A stdio peer declaring
-// "role=dori" is not evidence that the local program reported a path.
-func (m Manifest) reported(ctx context.Context, p getParams, dir string) (map[string]bool, error) {
+type reportedMessage struct {
+	Role     string
+	Segments []struct {
+		Type, Path string
+		Exists     bool
+	}
+	Evidence []string
+}
+
+func (m Manifest) history(ctx context.Context, p getParams) ([]reportedMessage, error) {
 	if m.ID != "dori-dock" {
 		return nil, errDenied
 	}
@@ -132,28 +143,44 @@ func (m Manifest) reported(ctx context.Context, p getParams, dir string) (map[st
 	var history struct {
 		API      int
 		Thread   struct{ ID string }
-		Messages []struct {
-			Role     string
-			Segments []struct {
-				Type, Path string
-				Exists     bool
-			}
-			Evidence []string
-		}
+		Messages []reportedMessage
 	}
 	if json.Unmarshal(data, &history) != nil || history.API != 1 || history.Thread.ID != strings.TrimPrefix(p.Thread, "dock:") {
 		return nil, errDenied
 	}
+	return history.Messages, nil
+}
+
+// Obtain the allow-set directly from the local CLI. A stdio peer declaring
+// "role=dori" is not evidence that the local program reported a path.
+func (m Manifest) reported(ctx context.Context, p getParams, dir string) (map[string]bool, error) {
+	messages, err := m.history(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	limit := 200 // dori-dock api messages default
+	if p.Limit != nil {
+		limit = *p.Limit
+	}
+	// An owner mention may precede the requested page. Earlier messages
+	// supply context only; they cannot grant access to an off-page file.
+	if len(messages) == limit {
+		all := math.MaxInt
+		messages, err = m.history(ctx, getParams{threadRef: p.threadRef, Limit: &all})
+		if err != nil {
+			return nil, err
+		}
+	}
 	allowed := map[string]bool{}
-	indexed := attachments.Indexed(dir)
-	for _, msg := range history.Messages {
-		local := msg.Role == "dori" || msg.Role == "lane"
+	share := attachments.SegmentPolicy(dir)
+	for i, msg := range messages {
+		visible := i >= len(messages)-limit
 		for _, s := range msg.Segments {
-			if s.Type == "file" && s.Exists && (local || indexed(s.Path)) {
+			if s.Type == "file" && share(msg.Role, s.Path) && s.Exists && visible {
 				allowed[s.Path] = true
 			}
 		}
-		if !local {
+		if !visible || (msg.Role != "dori" && msg.Role != "lane") {
 			continue
 		}
 		for _, item := range msg.Evidence {

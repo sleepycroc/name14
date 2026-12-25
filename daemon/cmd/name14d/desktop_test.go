@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +24,7 @@ func TestRealDoriDockDesktopAttachmentSurvivesMoveAndRestart(t *testing.T) {
 	home := t.TempDir()
 	dock := dockSettings(t, home)
 	const contents = "minutes from desktop"
+	wantSHA := fmt.Sprintf("%x", sha256.Sum256([]byte(contents)))
 	const id = "4bdfdabc-30ea-4282-89cd-e2e144425dea"
 	src := filepath.Join(t.TempDir(), "minutes.txt")
 	check(t, os.WriteFile(src, []byte(contents), 0600))
@@ -72,9 +75,11 @@ func TestRealDoriDockDesktopAttachmentSurvivesMoveAndRestart(t *testing.T) {
 				if original.SHA256 == "" {
 					original = files[0]
 				}
-				if files[0] != original || request("GET", "blobs/"+files[0].SHA256, "") != contents {
+				download := request("GET", "blobs/"+wantSHA, "")
+				if files[0] != original || files[0].SHA256 != wantSHA || download != contents || fmt.Sprintf("%x", sha256.Sum256([]byte(download))) != wantSHA {
 					t.Fatal("desktop blob changed")
 				}
+				t.Logf("verified desktop download: sha256=%s bytes=%d", wantSHA, len(download))
 			}
 			get()
 			if stage == "initial" {

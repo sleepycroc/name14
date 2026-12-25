@@ -38,7 +38,7 @@ func NewMapper(importFile Importer, log *slog.Logger) *Mapper {
 
 // Messages converts messages, importing the files they refer to.
 func (m *Mapper) Messages(ctx context.Context, space string, messages []dock.Message) ([]Message, error) {
-	indexed := attachments.Indexed(attachments.Directory(os.Getenv("DORI_DOCK_HOME"), os.Getenv("HOME"), space))
+	share := attachments.SegmentPolicy(attachments.Directory(os.Getenv("DORI_DOCK_HOME"), os.Getenv("HOME"), space))
 	out := make([]Message, 0, len(messages))
 	for _, message := range messages {
 		local := message.Role == "dori" || message.Role == "lane"
@@ -49,9 +49,7 @@ func (m *Mapper) Messages(ctx context.Context, space string, messages []dock.Mes
 			Evidence: make([]Part, 0, len(message.Evidence)),
 		}
 		for _, segment := range message.Segments {
-			// The CLI also recognizes existing absolute paths in typed text.
-			// Only an exact managed copy gives those segments file semantics.
-			if segment.Type == dock.FileSegment && !local && !indexed(segment.Path) {
+			if segment.Type == dock.FileSegment && !share(message.Role, segment.Path) {
 				mapped.Segments = append(mapped.Segments, newText(filepath.Base(segment.Path)))
 				continue
 			}

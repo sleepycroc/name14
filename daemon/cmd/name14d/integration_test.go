@@ -106,6 +106,25 @@ func fakePush(t *testing.T, home string) (<-chan alert, *atomic.Int32) {
 	return alerts, count
 }
 
+func awaitProfile(t *testing.T, ctx context.Context, db *registry.Registry) {
+	t.Helper()
+	// Wait for the real watch's initial snapshot, not an arbitrary startup delay.
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		var ready bool
+		check(t, db.DB().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM chat_baselines WHERE app='dori-dock' AND space='t')").Scan(&ready))
+		if ready {
+			return
+		}
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+			t.Fatal("no ready snapshot")
+		}
+	}
+}
+
 func TestRealDoriDock(t *testing.T) {
 	bin := os.Getenv("DORI_DOCK_BIN")
 	if bin == "" {
@@ -154,21 +173,7 @@ func TestRealDoriDock(t *testing.T) {
 	request("POST push-token", `{"provider":"apns","token":"synthetic"}`)
 	var b blobs.Blob
 	check(t, json.Unmarshal(request("PUT blobs", "hello attachment"), &b))
-	// Wait for the real watch's initial snapshot, not an arbitrary startup delay.
-	tick := time.NewTicker(25 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		var ready bool
-		check(t, db.DB().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM chat_baselines WHERE app='dori-dock' AND space='t')").Scan(&ready))
-		if ready {
-			break
-		}
-		select {
-		case <-tick.C:
-		case <-ctx.Done():
-			t.Fatal("no ready snapshot")
-		}
-	}
+	awaitProfile(t, ctx, db)
 	const route = "POST apps/dori-dock/call"
 	send := fmt.Sprintf(`{"method":"threads.send","params":{"space":"t","text":"check","source":"text","attachments":["%s"],"idempotencyKey":"7d1f0c3e-52a4-4b8e-9c61-0a2f5e8b7d34"}}`, b.SHA256)
 	var sent struct{ ThreadID, MessageID string }
