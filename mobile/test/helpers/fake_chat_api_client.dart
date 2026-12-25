@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:crypto/crypto.dart';
 import 'package:name14/core/api_client.dart';
 import 'package:name14/core/events.dart';
 import 'package:name14/core/identity.dart';
@@ -210,10 +211,8 @@ class FakeChatApiClient extends BridgeApiClient {
     required String filename,
     required String mimeType,
   }) async {
-    final index = uploadedBlobs.length + 1;
-    final sha = index.toString().padLeft(64, 'a');
     final blob = BlobMetadata(
-      sha256: sha,
+      sha256: sha256.convert(bytes).toString(),
       size: bytes.length,
       name: filename,
       mime: mimeType,

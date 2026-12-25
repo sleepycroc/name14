@@ -320,14 +320,13 @@ class _ComposerState extends State<Composer> {
     }
   }
 
-  List<(int, String, BlobMetadata)> _numberedAttachments() {
+  List<(String, DraftAttachment)> _numberedAttachments() {
     var img = 0;
     var vid = 0;
     var fil = 0;
-    final list = <(int, String, BlobMetadata)>[];
-    final items = _draft.attachments;
-    for (var i = 0; i < items.length; i++) {
-      final blob = items[i];
+    final list = <(String, DraftAttachment)>[];
+    for (final attachment in _draft.attachments) {
+      final blob = attachment.blob;
       final kind = ChatAttachmentKind.classify(
         mime: blob.mime,
         name: blob.name,
@@ -337,7 +336,7 @@ class _ComposerState extends State<Composer> {
         ChatAttachmentKind.video => ++vid,
         ChatAttachmentKind.file => ++fil,
       };
-      list.add((i, kind.tokenForIndex(n), blob));
+      list.add((kind.tokenForIndex(n), attachment));
     }
     return list;
   }
@@ -444,15 +443,15 @@ class _ComposerState extends State<Composer> {
                     runSpacing: 6,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      for (final (idx, token, blob) in attachments)
+                      for (final (token, attachment) in attachments)
                         InputChip(
-                          key: Key('composer_attachment_chip_${blob.sha256}'),
-                          label: Text('$token ${blob.name}'),
+                          key: Key('composer_attachment_chip_${attachment.id}'),
+                          label: Text('$token ${attachment.blob.name}'),
                           onDeleted: _draft.sending
                               ? null
                               : () {
                                   setState(() {
-                                    _draft.removeAttachmentAt(idx);
+                                    _draft.removeAttachment(attachment.id);
                                   });
                                 },
                           deleteButtonTooltipMessage: '첨부 삭제',

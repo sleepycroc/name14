@@ -353,7 +353,7 @@ class MessageRowWidget extends StatelessWidget {
       } else if (item is MissingFileChatSegment) {
         children.add(
           Container(
-            key: Key('missing_file_${message.id}_${item.name}'),
+            key: Key('missing_file_${message.id}_${children.length}'),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
               color: theme.colorScheme.errorContainer,
@@ -425,7 +425,7 @@ class MessageRowWidget extends StatelessWidget {
               ),
             ),
             final FileChatEvidence ev => InkWell(
-              key: Key('evidence_file_${message.id}_${ev.blob.sha256}'),
+              key: Key('evidence_file_${message.id}_$i'),
               borderRadius: BorderRadius.circular(8),
               onTap: () => onOpenBlob(ev.blob),
               child: Padding(

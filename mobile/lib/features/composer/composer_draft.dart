@@ -4,6 +4,15 @@ import '../../core/pairing_state.dart';
 import '../voice/voice_conversation_controller.dart';
 import 'pending_send.dart';
 
+/// One attached file. Attaching equal files gives one entry each, so [id] and
+/// not the blob tells them apart.
+class DraftAttachment {
+  const DraftAttachment(this.id, this.blob);
+
+  final int id;
+  final BlobMetadata blob;
+}
+
 class ComposerDraftController {
   ComposerDraftController({
     required this.apiClient,
@@ -23,7 +32,8 @@ class ComposerDraftController {
   String _idempotencyKey;
   String _text = '';
   String _source = 'text';
-  final List<BlobMetadata> _attachments = <BlobMetadata>[];
+  final List<DraftAttachment> _attachments = <DraftAttachment>[];
+  int _nextAttachmentId = 0;
   bool _sending = false;
   PendingSend? _pendingSend;
   bool _uploading = false;
@@ -32,7 +42,8 @@ class ComposerDraftController {
   String get idempotencyKey => _idempotencyKey;
   String get text => _text;
   String get source => _source;
-  List<BlobMetadata> get attachments => List<BlobMetadata>.unmodifiable(_attachments);
+  List<DraftAttachment> get attachments =>
+      List<DraftAttachment>.unmodifiable(_attachments);
   bool get sending => _sending;
   bool get waitingForConnection => _pendingSend?.waiting ?? false;
   bool get uploading => _uploading;
@@ -65,13 +76,12 @@ class ComposerDraftController {
   }
 
   void addUploadedBlob(BlobMetadata blob) {
-    _attachments.add(blob);
+    _attachments.add(DraftAttachment(_nextAttachmentId++, blob));
     _errorMessage = null;
   }
 
-  void removeAttachmentAt(int index) {
-    if (index < 0 || index >= _attachments.length) return;
-    _attachments.removeAt(index);
+  void removeAttachment(int id) {
+    _attachments.removeWhere((attachment) => attachment.id == id);
   }
 
   void setUploading(bool value) {
@@ -101,7 +111,7 @@ class ComposerDraftController {
       thread: thread,
       text: _text.trim(),
       source: _source,
-      attachments: List<BlobMetadata>.of(_attachments),
+      attachments: [for (final attachment in _attachments) attachment.blob],
       idempotencyKey: _idempotencyKey,
     )..addListener(() => onSendStateChanged?.call());
     _pendingSend = pending;
