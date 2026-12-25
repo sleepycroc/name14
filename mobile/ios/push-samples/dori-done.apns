@@ -1,0 +1,16 @@
+{
+  "Simulator Target Bundle": "com.sleepycroc.name14",
+  "aps": {
+    "alert": {
+      "title": "Dori 작업 완료",
+      "body": "로그인 버그 수정"
+    },
+    "sound": "default"
+  },
+  "name14": {
+    "app": "dori-dock",
+    "space": "work",
+    "thread": "4F0C2B9A",
+    "seq": 42
+  }
+}

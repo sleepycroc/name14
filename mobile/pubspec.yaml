@@ -27,6 +27,9 @@ dependencies:
   image_picker: ^1.2.4
   speech_to_text: ^7.5.0
   flutter_tts: ^4.2.5
+  firebase_core: ^4.15.2
+  firebase_messaging: ^16.7.0
+  flutter_local_notifications: ^23.2.0
 
 dev_dependencies:
   flutter_test:

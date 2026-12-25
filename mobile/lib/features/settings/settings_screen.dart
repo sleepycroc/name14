@@ -1,18 +1,24 @@
 // allow: SIZE_OK — cohesive SettingsScreen widget for voice preferences and device management
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
+import '../../core/demo_mode.dart';
 import '../../core/settings_store.dart';
 import '../devices/disconnect_self.dart';
+import '../push/push_controller.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     required this.apiClient,
+    this.pushController,
     this.onOpenDevices,
   });
 
   final BridgeApiClient apiClient;
+  final PushNotificationController? pushController;
   final VoidCallback? onOpenDevices;
 
   static const List<(String, String)> supportedSpeechLocales = [
@@ -33,6 +39,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _settings = widget.apiClient.settingsStore.load();
+    final push = widget.pushController;
+    if (push != null) {
+      unawaited(push.sync());
+    }
   }
 
   Future<void> _updateLocale(String? locale) async {
@@ -127,6 +137,68 @@ class _SettingsScreenState extends State<SettingsScreen> {
     Navigator.of(context).pushNamed('/devices');
   }
 
+  Widget? _buildPushStatusSection(ThemeData theme) {
+    final push = widget.pushController;
+    if (push == null) {
+      return null;
+    }
+    return ListenableBuilder(
+      listenable: push,
+      builder: (context, _) {
+        final statusMessage = push.statusMessage;
+        var showDebugPrompt = false;
+        assert(() {
+          showDebugPrompt = isDebugDemoEnabled;
+          return true;
+        }());
+        if (statusMessage == null && !showDebugPrompt) {
+          return const SizedBox.shrink();
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+              child: Text('알림', style: theme.textTheme.titleSmall),
+            ),
+            Card(
+              margin: EdgeInsets.zero,
+              elevation: 0,
+              color: theme.colorScheme.surfaceContainerLow,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: theme.colorScheme.outlineVariant),
+              ),
+              child: Column(
+                children: [
+                  if (statusMessage != null)
+                    ListTile(
+                      key: const Key('settings_push_status_tile'),
+                      leading: Icon(
+                        Icons.notifications_paused_outlined,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      title: Text(statusMessage),
+                    ),
+                  if (statusMessage != null && showDebugPrompt)
+                    Divider(height: 1, color: theme.colorScheme.outlineVariant),
+                  if (showDebugPrompt)
+                    ListTile(
+                      key: const Key('settings_debug_request_push_permission'),
+                      leading: const Icon(Icons.notifications_active_outlined),
+                      title: const Text('알림 권한 요청'),
+                      onTap: push.requestPermission,
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -164,6 +236,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const SizedBox(height: 20),
             ],
+            ?_buildPushStatusSection(theme),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
               child: Text('음성 대화', style: theme.textTheme.titleSmall),

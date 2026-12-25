@@ -505,6 +505,7 @@ class BridgeApiClient extends ChangeNotifier {
           _pairingStore.clear(),
           _cacheCleaner.wipeCachedFiles(),
           settingsStore.clearLastEventSeq(oldDeviceId),
+          settingsStore.clearPushState(oldDeviceId),
         ]);
         final remaining = await Future.wait([
           _secureStore.read(IdentityStore.seedStorageKey),
