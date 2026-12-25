@@ -32,7 +32,14 @@
           "const": "threads.list"
         },
         "params": {
-          "$ref": "chat-threads-list-params.schema.json"
+          "type": "object",
+          "properties": {
+            "space": { "type": "string", "minLength": 1 },
+            "query": { "type": "string" },
+            "status": { "enum": ["working", "waiting", "done"] }
+          },
+          "required": ["space"],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -72,7 +79,24 @@
           "const": "threads.send"
         },
         "params": {
-          "$ref": "chat-threads-send-params.schema.json"
+          "type": "object",
+          "properties": {
+            "space": { "type": "string", "minLength": 1 },
+            "thread": { "type": "string", "minLength": 1 },
+            "text": { "type": "string" },
+            "source": { "enum": ["text", "voice"] },
+            "attachmentPaths": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "^/" }
+            },
+            "idempotencyKey": { "type": "string", "format": "uuid" }
+          },
+          "required": ["space", "text", "source", "attachmentPaths", "idempotencyKey"],
+          "additionalProperties": false,
+          "anyOf": [
+            { "properties": { "text": { "pattern": "\\S" } } },
+            { "properties": { "attachmentPaths": { "minItems": 1 } } }
+          ]
         }
       },
       "required": [

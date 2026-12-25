@@ -2,6 +2,7 @@
   "id": "h2",
   "method": "threads.list",
   "params": {
-    "space": "work"
+    "space": "work",
+    "status": "done"
   }
 }
