@@ -440,13 +440,15 @@ class BridgeApiClient extends ChangeNotifier {
   }
 
   Future<File> downloadBlobToCache(BlobMetadata blob) async {
-    final dir = await _cacheCleaner.blobCacheDirectory();
+    final cache = await _cacheCleaner.blobCacheDirectory();
     final safeName = blob.name.replaceAll(RegExp(r'[/\\]'), '_');
-    final target = File('${dir.path}/${blob.sha256}_$safeName');
+    // Viewers show the name of the file they open, so the hash names only its directory.
+    final target = File('${cache.path}/${blob.sha256}/$safeName');
     if (await target.exists()) {
       return target;
     }
     final bytes = await downloadBlobBytes(blob.sha256);
+    await target.parent.create(recursive: true);
     final temp = File('${target.path}.part');
     await temp.writeAsBytes(bytes, flush: true);
     return temp.rename(target.path);
