@@ -34,6 +34,7 @@ class AppSettingsStore {
   static const String autoSendOnSpeechPauseKey =
       'name14.settings.auto_send_on_speech_pause';
   static const String lastEventSeqPrefix = 'name14.events.last_seq.';
+  static const String selectedSpaceKey = 'name14.chat.selected_space';
   static const unpairedKey = 'name14.unpaired';
 
   final SharedPreferences _prefs;
@@ -78,5 +79,11 @@ class AppSettingsStore {
 
   Future<void> clearLastEventSeq(String deviceId) async {
     await _prefs.remove('$lastEventSeqPrefix$deviceId');
+  }
+
+  String? loadSelectedSpace() => _prefs.getString(selectedSpaceKey);
+
+  Future<void> saveSelectedSpace(String spaceId) async {
+    await _prefs.setString(selectedSpaceKey, spaceId);
   }
 }
