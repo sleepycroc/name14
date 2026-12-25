@@ -35,17 +35,17 @@ class AppSettingsStore {
       'name14.settings.auto_send_on_speech_pause';
   static const String lastEventSeqPrefix = 'name14.events.last_seq.';
   static const String selectedSpaceKey = 'name14.chat.selected_space';
-  static const _unpairedKey = 'name14.unpaired';
+  static const unpairedKey = 'name14.unpaired';
 
   final SharedPreferences _prefs;
 
   // Remains readable even if secure storage is unavailable during revocation.
-  String? get pendingWipe => _prefs.getString(_unpairedKey);
+  String? get unpairedDeviceId => _prefs.getString(unpairedKey);
 
   Future<bool> markUnpaired(String deviceId) =>
-      _prefs.setString(_unpairedKey, deviceId);
+      _prefs.setString(unpairedKey, deviceId);
 
-  Future<bool> finishWipe() => _prefs.remove(_unpairedKey);
+  Future<bool> clearUnpairedMarker() => _prefs.remove(unpairedKey);
 
   AppSettings load() {
     return AppSettings(

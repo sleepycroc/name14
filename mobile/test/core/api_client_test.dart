@@ -17,6 +17,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/faulty_storage.dart';
 import '../helpers/test_tls_server.dart';
 
+class _RejectMarkers extends AppSettingsStore {
+  _RejectMarkers(super.prefs);
+
+  @override
+  Future<bool> markUnpaired(String deviceId) async => false;
+}
+
 class _FakeBridgeDaemon {
   _FakeBridgeDaemon._(this.cert, this.server);
 
@@ -24,6 +31,7 @@ class _FakeBridgeDaemon {
   final HttpServer server;
 
   String authOutcome = 'active';
+  bool rejectPair = false;
   int sessionCalls = 0;
   int devicesCalls = 0;
   int deleteSelfCalls = 0;
@@ -66,6 +74,10 @@ class _FakeBridgeDaemon {
     if (req.method == 'POST' && path == '/v1/pair') {
       final raw = await utf8.decoder.bind(req).join();
       lastPairBody = jsonDecode(raw) as Map<String, dynamic>;
+      if (rejectPair) {
+        _writeJson(req, 401, {'error': 'unauthorized'});
+        return;
+      }
       _writeJson(req, 200, <String, dynamic>{
         'deviceId': 'dev_test_01',
         'macName': '테스트 MacBook',
@@ -215,6 +227,7 @@ class _FakeBridgeDaemon {
 
 void main() {
   const validCode = 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U';
+  const onlyRevocationMarker = {'name14.unpaired': 'dev_test_01'};
 
   late _FakeBridgeDaemon daemon;
   late Directory cacheTempDir;
@@ -234,12 +247,15 @@ void main() {
 
   Future<BridgeApiClient> createClient({
     required KeyValueSecureStore secureStore,
+    bool rejectMarkers = false,
     List<Duration>? backoff,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     return BridgeApiClient(
       secureStore: secureStore,
-      settingsStore: AppSettingsStore(prefs),
+      settingsStore: rejectMarkers
+          ? _RejectMarkers(prefs)
+          : AppSettingsStore(prefs),
       cacheCleaner: DirectoryCacheCleaner(cacheTempDir),
       connectivityStream: const Stream<List<ConnectivityResult>>.empty(),
       eventsBackoffSchedule:
@@ -247,8 +263,14 @@ void main() {
     );
   }
 
-  Future<BridgeApiClient> register(KeyValueSecureStore store) async {
-    final client = await createClient(secureStore: store);
+  Future<BridgeApiClient> register(
+    KeyValueSecureStore store, {
+    bool rejectMarkers = false,
+  }) async {
+    final client = await createClient(
+      secureStore: store,
+      rejectMarkers: rejectMarkers,
+    );
     addTearDown(client.dispose);
     await client.pair(
       PairSubmission(
@@ -325,6 +347,99 @@ void main() {
     });
   }
 
+  Future<BridgeApiClient> restart(KeyValueSecureStore store) async {
+    await (await SharedPreferences.getInstance()).reload();
+    final client = await createClient(secureStore: store);
+    addTearDown(client.dispose);
+    await client.initialize(connectEvents: false);
+    return client;
+  }
+
+  test(
+    'revocation blocks a restored secure snapshot until new pairing succeeds',
+    () async {
+      final store = InMemorySecureStore();
+      final client = await register(store);
+      final snapshot = store.snapshot;
+      daemon.authOutcome = 'revoked';
+      await expectLater(
+        client.listDevices(),
+        throwsA(isA<BridgeApiException>()),
+      );
+      expect(client.cleanupPending, isFalse);
+      expect(store.snapshot, isNot(contains(IdentityStore.seedStorageKey)));
+      final replay = InMemorySecureStore(snapshot);
+      final restored = await restart(replay);
+      expect(restored.phase, BridgeConnectionPhase.unpaired);
+      expect(replay.snapshot, isNot(contains(PairingStore.storageKey)));
+      expect(restored.cleanupPending, isFalse);
+
+      daemon.authOutcome = 'active';
+      daemon.rejectPair = true;
+      await expectLater(register(replay), throwsA(isA<BridgeApiException>()));
+      final secondReplay = InMemorySecureStore(snapshot);
+      expect(
+        (await restart(secondReplay)).phase,
+        BridgeConnectionPhase.unpaired,
+      );
+      daemon.rejectPair = false;
+      await register(secondReplay);
+      expect(
+        secondReplay.snapshot[IdentityStore.seedStorageKey],
+        isNot(snapshot[IdentityStore.seedStorageKey]),
+      );
+      expect((await restart(secondReplay)).phase, BridgeConnectionPhase.paired);
+    },
+  );
+
+  for (final failedDeletes in [false, true]) {
+    test(
+      'rejected preference markers still erase and block restore (failed deletes: $failedDeletes)',
+      () async {
+        final storage = FaultyStorage()..ignoreDeletes = failedDeletes;
+        final store = FlutterKeyValueSecureStore(storage);
+        final client = await register(store, rejectMarkers: true);
+        daemon.authOutcome = 'expired';
+        await expectLater(
+          client.listDevices(),
+          throwsA(isA<BridgeApiException>()),
+        );
+        expect(client.phase, BridgeConnectionPhase.unpaired);
+        expect(
+          storage.deletes,
+          containsAll([IdentityStore.seedStorageKey, PairingStore.storageKey]),
+        );
+        if (!failedDeletes) {
+          expect(storage.values, isNot(contains(IdentityStore.seedStorageKey)));
+          expect(storage.values, isNot(contains(PairingStore.storageKey)));
+        }
+        storage.ignoreDeletes = false;
+        final fresh = await restart(store);
+        expect(fresh.phase, BridgeConnectionPhase.unpaired);
+        expect(storage.values, isNot(contains(IdentityStore.seedStorageKey)));
+        expect(storage.values, isNot(contains(PairingStore.storageKey)));
+      },
+    );
+  }
+
+  test(
+    'both marker backends failing cannot prevent credential deletion',
+    () async {
+      final storage = FaultyStorage();
+      final store = FlutterKeyValueSecureStore(storage);
+      final client = await register(store, rejectMarkers: true);
+      storage.throwOnWrite = true;
+      daemon.authOutcome = 'revoked';
+      await expectLater(
+        client.listDevices(),
+        throwsA(isA<BridgeApiException>()),
+      );
+      expect(client.phase, BridgeConnectionPhase.unpaired);
+      expect(storage.values, isEmpty);
+      expect((await restart(store)).phase, BridgeConnectionPhase.unpaired);
+    },
+  );
+
   for (final throws in [true, false]) {
     test(
       'revocation survives restart when deletes ${throws ? "throw" : "silently fail"}',
@@ -353,7 +468,7 @@ void main() {
         );
         storage.throwOnDelete = storage.ignoreDeletes = false;
         await restarted.initialize(connectEvents: false);
-        expect(storage.values, isEmpty);
+        expect(storage.values, onlyRevocationMarker);
         expect(restarted.phase, BridgeConnectionPhase.unpaired);
       },
     );
@@ -395,7 +510,7 @@ void main() {
         expect(daemon.deleteSelfCalls, 2);
         daemon.deleteStatus = 204;
         await client.revokeDevice('dev_test_01', isCurrent: true);
-        expect(store.snapshot, isEmpty);
+        expect(store.snapshot, onlyRevocationMarker);
       }
     });
   }
@@ -411,7 +526,7 @@ void main() {
         expect(daemon.sessionCalls, 1);
         expect(daemon.deleteSelfCalls, outcome == 'active' ? 1 : 0);
         expect(client.phase, BridgeConnectionPhase.unpaired);
-        expect(store.snapshot, isEmpty);
+        expect(store.snapshot, onlyRevocationMarker);
       },
     );
   }
@@ -607,7 +722,7 @@ void main() {
 
         expect(client.phase, BridgeConnectionPhase.unpaired);
         expect(client.pairing, isNull);
-        expect(secureStore.snapshot, isEmpty);
+        expect(secureStore.snapshot, onlyRevocationMarker);
         expect(await cached.exists(), isFalse);
       },
     );
@@ -671,7 +786,7 @@ void main() {
     await _waitFor(() => client.phase == BridgeConnectionPhase.unpaired);
 
     expect(client.phase, BridgeConnectionPhase.unpaired);
-    expect(secureStore.snapshot, isEmpty);
+    expect(secureStore.snapshot, onlyRevocationMarker);
   });
 }
 
