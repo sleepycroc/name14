@@ -2,6 +2,7 @@
   "id": "a1",
   "method": "blobs.importPath",
   "params": {
+    "callId": "h3",
     "path": "/tmp/example/report.pdf"
   }
 }

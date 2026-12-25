@@ -15,6 +15,8 @@ import (
 
 const hostCallTimeout = 30 * time.Second
 
+type watchSource struct{ space, thread string }
+
 // Timing controls how the adapter keeps its watches in line with dori-dock.
 type Timing struct {
 	// Refresh is how often the profiles are read again.
@@ -40,7 +42,13 @@ func Run(ctx context.Context, in io.Reader, out io.Writer, client *dock.Client, 
 		ctx, cancel := context.WithTimeout(ctx, hostCallTimeout)
 		defer cancel()
 		var blob chat.Blob
-		err := conn.Call(ctx, "blobs.importPath", map[string]string{"path": path}, &blob)
+		params := map[string]string{"path": path}
+		if watch, ok := ctx.Value(watchSource{}).(watchSource); ok {
+			params["space"], params["thread"] = watch.space, watch.thread
+		} else {
+			params["callId"] = stdio.RequestID(ctx)
+		}
+		err := conn.Call(ctx, "blobs.importPath", params, &blob)
 		return blob, err
 	}, log)
 	a := &adapter{client: client, conn: conn, mapper: mapper, watches: newWatches(client, conn, mapper, timing, log)}

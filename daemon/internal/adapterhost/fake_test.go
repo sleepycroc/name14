@@ -23,7 +23,7 @@ func TestMain(m *testing.M) {
 
 func fake(dir string) error {
 	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
-	path := filepath.Join(dir, "가.txt")
+	path := filepath.Join(dir, "t", "attachments", "copy", "가.txt")
 	snapshot := func() map[string]string {
 		data, err := os.ReadFile(filepath.Join(dir, "finish"))
 		if err != nil {
@@ -99,10 +99,16 @@ func fake(dir string) error {
 				return err
 			}
 			switch p.Thread {
+			case "denied":
+				pending = f.ID
+				if err := out.Encode(map[string]any{"id": "denied", "method": "blobs.importPath", "params": map[string]string{"path": filepath.Join(dir, "private.txt"), "callId": f.ID}}); err != nil {
+					return err
+				}
+				continue
 			case "imports":
 				pending = f.ID
 				for _, id := range []string{f.ID, "second"} {
-					if err := out.Encode(map[string]any{"id": id, "method": "blobs.importPath", "params": map[string]string{"path": path}}); err != nil {
+					if err := out.Encode(map[string]any{"id": id, "method": "blobs.importPath", "params": map[string]string{"path": path, "callId": f.ID}}); err != nil {
 						return err
 					}
 				}
@@ -115,6 +121,11 @@ func fake(dir string) error {
 				result = json.RawMessage(`{"thread":{"id":"T"},"messages":[{"id":"receipt","segments":[{"type":"text","text":"hi"},{"type":"missing_file","name":"gone"}]}]}`)
 			}
 		case "":
+			if f.ID == "denied" {
+				result = map[string]any{"messages": []any{}, "rejected": f.Error != nil}
+				f.ID = pending
+				break
+			}
 			var b blobsResult
 			if err := json.Unmarshal(f.Result, &b); err != nil {
 				return err

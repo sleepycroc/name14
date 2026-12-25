@@ -177,6 +177,7 @@ type threadPayload struct {
 func (w *watches) importFiles(ctx context.Context, space, thread string) {
 	history, err := w.client.Messages(ctx, space, thread, nil)
 	if err == nil {
+		ctx = context.WithValue(ctx, watchSource{}, watchSource{space, thread})
 		_, err = w.mapper.Messages(ctx, space, history.Messages)
 	}
 	if err != nil && ctx.Err() == nil {

@@ -44,7 +44,7 @@ func setup(t *testing.T) *fixture {
 	check(t, err)
 	dir := filepath.Join(home, "adapters")
 	check(t, os.Mkdir(dir, 0700))
-	data, err := json.Marshal(Manifest{App: App{"fake", "chat@1"}, Command: []string{exe}, Env: map[string]string{"NAME14_TEST_ADAPTER_DIR": home, "GORACE": "atexit_sleep_ms=0"}})
+	data, err := json.Marshal(Manifest{App: App{"fake", "chat@1"}, Command: []string{exe}, Env: map[string]string{"NAME14_TEST_ADAPTER_DIR": home, "DORI_DOCK_HOME": home, "GORACE": "atexit_sleep_ms=0"}})
 	check(t, err)
 	check(t, os.WriteFile(filepath.Join(dir, "test.json"), data, 0600))
 	alerts := make(chan push.Notification, 8)
@@ -120,7 +120,9 @@ func TestRoutingAndFailures(t *testing.T) {
 
 func TestConcurrentImportWhileGetPending(t *testing.T) {
 	f := setup(t)
-	check(t, os.WriteFile(filepath.Join(f.cfg.Home, "가.txt"), []byte("content"), 0600))
+	dir := filepath.Join(f.cfg.Home, "t", "attachments", "copy")
+	check(t, os.MkdirAll(dir, 0700))
+	check(t, os.WriteFile(filepath.Join(dir, "가.txt"), []byte("content"), 0600))
 	raw := f.call(t.Context(), `{"method":"threads.get","params":{"space":"t","thread":"imports"}}`, 200)
 	var got struct{ Imports []blobsResult }
 	check(t, json.Unmarshal([]byte(raw), &got))

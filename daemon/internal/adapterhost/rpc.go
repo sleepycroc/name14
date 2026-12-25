@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -37,11 +36,17 @@ type frame struct {
 // Each process owns a separate pending set. A late reply cannot complete a
 // request on a restarted process, even if both use the same wire id.
 type connection struct {
-	ctx     context.Context
-	out     chan frame
-	mu      sync.Mutex
-	next    uint64
-	pending map[string]chan frame
+	ctx      context.Context
+	out      chan frame
+	mu       sync.Mutex
+	next     uint64
+	pending  map[string]pendingCall
+	manifest Manifest
+}
+
+type pendingCall struct {
+	reply  chan frame
+	access *importScope
 }
 
 func (c *connection) write(w io.Writer) error {
@@ -60,7 +65,7 @@ func (c *connection) write(w io.Writer) error {
 
 func (c *connection) resolve(f frame) {
 	c.mu.Lock()
-	reply := c.pending[f.ID]
+	reply := c.pending[f.ID].reply
 	delete(c.pending, f.ID)
 	c.mu.Unlock()
 	if reply != nil {
@@ -86,10 +91,14 @@ func (a *adapter) call(ctx context.Context, method string, params any) (json.Raw
 		return nil, err
 	}
 	reply := make(chan frame, 1)
+	pending := pendingCall{reply: reply}
+	if p, ok := params.(getParams); ok && method == "threads.get" {
+		pending.access = c.manifest.scope(ctx, p)
+	}
 	c.mu.Lock()
 	c.next++
 	id := strconv.FormatUint(c.next, 10)
-	c.pending[id] = reply
+	c.pending[id] = pending
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }()
 	select {
@@ -119,13 +128,15 @@ func (c *connection) importFile(store *blobs.Store, f frame, workers *sync.WaitG
 	// ImportPath is synchronous. Reserve time for the reply before the adapter's
 	// 30s deadline, and still join any slow filesystem work before closing the DB.
 	result := make(chan frame, 1)
-	workers.Go(func() { result <- importReply(store, f) })
+	ctx, cancel := context.WithTimeout(c.ctx, 29*time.Second)
+	defer cancel()
+	workers.Go(func() { result <- c.importReply(ctx, store, f) })
 	var reply frame
 	select {
 	case <-c.ctx.Done():
 		return
 	case reply = <-result:
-	case <-time.After(29 * time.Second):
+	case <-ctx.Done():
 		reply = frame{ID: f.ID, Error: &rpcError{"app_error", "import timed out"}}
 	}
 	select {
@@ -134,21 +145,19 @@ func (c *connection) importFile(store *blobs.Store, f frame, workers *sync.WaitG
 	}
 }
 
-func importReply(store *blobs.Store, f frame) frame {
-	var params struct {
-		Path string `json:"path"`
-	}
+func (c *connection) importReply(ctx context.Context, store *blobs.Store, f frame) frame {
+	var params importParams
 	reply := frame{ID: f.ID}
-	if f.Method != "blobs.importPath" || json.Unmarshal(f.Params, &params) != nil || !filepath.IsAbs(params.Path) {
-		reply.Error = &rpcError{"bad_request", "expected an absolute file path"}
+	if f.Method != "blobs.importPath" || json.Unmarshal(f.Params, &params) != nil {
+		reply.Error = &rpcError{"bad_request", "invalid file request"}
 	} else {
-		blob, err := store.ImportPath(params.Path)
+		blob, err := c.importAllowed(ctx, store, params)
 		if err == nil {
 			blob.Name = norm.NFC.String(blob.Name)
 			reply.Result, err = json.Marshal(blob)
 		}
 		if err != nil {
-			reply.Error = &rpcError{"app_error", err.Error()}
+			reply.Error = &rpcError{"app_error", "file import refused"}
 		}
 	}
 	return reply

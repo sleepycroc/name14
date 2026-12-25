@@ -158,7 +158,7 @@ func (a *adapter) run(parent context.Context, started chan struct{}) error {
 	}
 	stopRead := context.AfterFunc(ctx, func() { out.Close() })
 	defer stopRead()
-	c := &connection{ctx: ctx, out: make(chan frame), pending: make(map[string]chan frame)}
+	c := &connection{ctx: ctx, out: make(chan frame), pending: make(map[string]pendingCall), manifest: a.Manifest}
 	a.current.Store(c)
 	if started != nil {
 		close(started)

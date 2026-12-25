@@ -105,7 +105,7 @@ the daemon to the adapter's stdin, the adapter to its stdout.
 | Daemon to adapter | `{id, method, params}`, a chat@1 call | `adapter-rpc-request` |
 | Adapter to daemon | `{id, result}` or `{id, error}` | `adapter-rpc-response` |
 | Adapter to daemon | `{event, space, payload}`, unsolicited | `adapter-event` |
-| Adapter to daemon | `{id, method: "blobs.importPath", params: {path}}` | `adapter-host-request` |
+| Adapter to daemon | `{id, method: "blobs.importPath", params: {path, callId}}` or watch `{path, space, thread}` | `adapter-host-request` |
 | Daemon to adapter | `{id, result}` (a blob) or `{id, error}` | `adapter-host-response` |
 
 - A line with `method` is a request, a line with `event` is an event, and any other line is a response.
@@ -116,7 +116,9 @@ the daemon to the adapter's stdin, the adapter to its stdout.
 - `thread.changed` and `thread.done` carry `{thread}`. The daemon forwards them as WebSocket frames
   (`event` schema): `event` becomes `type`, and `seq` and `app` are added.
 - `ready` means the adapter now watches that space. It is not forwarded to phones.
-- `blobs.importPath` copies the file at an absolute Mac path into the blob store. Paths stay on this channel.
+- `blobs.importPath` links to the active `threads.get` via `callId`; an independent watch supplies
+  `space` and `thread` instead. The daemon checks non-attachment paths against the local CLI's
+  Dori/lane file segments and evidence. Owner text is not authorization. Paths stay on this channel.
 
 ## Admin socket
 

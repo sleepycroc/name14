@@ -22,8 +22,9 @@ func messagesLine(messages string) string {
 	return `{"api":1,"messages":[` + messages + `],"thread":` + threadB + `}`
 }
 
-// fileMessage is an owner message with one file.
+// fileMessage is an unmanaged file explicitly shared by Dori. Owner text
+// cannot authorize this import (see TestOwnerTextNeverRequestsAnImport).
 func fileMessage(path string) string {
-	return messagesLine(`{"createdAt":"2026-12-25T08:00:00.000Z","evidence":[],"id":"m1","laneKey":null,"role":"owner",` +
-		`"segments":[{"exists":true,"path":"` + path + `","type":"file"}],"source":"text","text":"` + path + `"}`)
+	return messagesLine(`{"createdAt":"2026-12-25T08:00:00.000Z","evidence":[],"id":"m1","laneKey":null,"role":"dori",` +
+		`"segments":[{"exists":true,"path":"` + path + `","type":"file"}],"source":"cli","text":"` + path + `"}`)
 }

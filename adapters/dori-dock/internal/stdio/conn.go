@@ -34,6 +34,15 @@ func (e *Error) Error() string { return string(e.Code) + ": " + e.Message }
 // Handler answers one request. An error that is not an *Error is reported as app_error.
 type Handler func(ctx context.Context, method string, params json.RawMessage) (any, error)
 
+type requestID struct{}
+
+// RequestID links a nested host call to the daemon request being answered.
+// A watch runs independently of any incoming request.
+func RequestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestID{}).(string)
+	return id
+}
+
 // Conn multiplexes requests, responses and events over one pair of streams.
 type Conn struct {
 	in  *bufio.Reader
@@ -133,7 +142,7 @@ func (c *Conn) readLines(ctx context.Context, lines chan<- []byte) error {
 }
 
 func (c *Conn) answer(ctx context.Context, handle Handler, message incoming) {
-	result, err := handle(ctx, message.Method, message.Params)
+	result, err := handle(context.WithValue(ctx, requestID{}, message.ID), message.Method, message.Params)
 	var reply any = success{ID: message.ID, Result: result}
 	if err != nil {
 		var wire *Error

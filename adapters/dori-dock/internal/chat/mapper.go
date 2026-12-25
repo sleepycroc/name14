@@ -27,18 +27,47 @@ type Mapper struct {
 
 	mu       sync.Mutex
 	imported map[fileKey]Blob
+	uploads  map[fileKey]bool
 }
 
 type fileKey struct{ space, message, path string }
 
 func NewMapper(importFile Importer, log *slog.Logger) *Mapper {
-	return &Mapper{importFile: importFile, log: log, imported: map[fileKey]Blob{}}
+	return &Mapper{importFile: importFile, log: log, imported: map[fileKey]Blob{}, uploads: map[fileKey]bool{}}
+}
+
+// Record only explicit send attachments. The CLI also promotes paths found
+// in owner text to file segments; those are never authority to open a file.
+func (m *Mapper) RecordUploads(space, message string, paths []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, p := range paths {
+		m.uploads[fileKey{space, message, filepath.Base(p)}] = true
+	}
+}
+
+func (m *Mapper) uploaded(k fileKey) bool {
+	home := os.Getenv("DORI_DOCK_HOME")
+	if home == "" {
+		user, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		home = filepath.Join(user, ".dori-dock")
+	}
+	if filepath.Dir(filepath.Dir(k.path)) != filepath.Join(home, k.space, "attachments") {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.uploads[fileKey{k.space, k.message, filepath.Base(k.path)}]
 }
 
 // Messages converts messages, importing the files they refer to.
 func (m *Mapper) Messages(ctx context.Context, space string, messages []dock.Message) ([]Message, error) {
 	out := make([]Message, 0, len(messages))
 	for _, message := range messages {
+		local := message.Role == "dori" || message.Role == "lane"
 		mapped := Message{
 			ID: message.ID, Role: message.Role, Source: message.Source,
 			CreatedAt: message.CreatedAt, LaneKey: message.LaneKey,
@@ -46,6 +75,10 @@ func (m *Mapper) Messages(ctx context.Context, space string, messages []dock.Mes
 			Evidence: make([]Part, 0, len(message.Evidence)),
 		}
 		for _, segment := range message.Segments {
+			if segment.Type == dock.FileSegment && !local && !(message.Role == "owner" && m.uploaded(fileKey{space, message.ID, segment.Path})) {
+				mapped.Segments = append(mapped.Segments, newText(filepath.Base(segment.Path)))
+				continue
+			}
 			part, err := m.segment(ctx, space, message.ID, segment)
 			if err != nil {
 				return nil, err
@@ -53,6 +86,10 @@ func (m *Mapper) Messages(ctx context.Context, space string, messages []dock.Mes
 			mapped.Segments = append(mapped.Segments, part)
 		}
 		for _, evidence := range message.Evidence {
+			if !local && evidencePath(evidence) != "" {
+				mapped.Evidence = append(mapped.Evidence, newText(filepath.Base(evidencePath(evidence))))
+				continue
+			}
 			part, err := m.evidence(ctx, space, message.ID, evidence)
 			if err != nil {
 				return nil, err
